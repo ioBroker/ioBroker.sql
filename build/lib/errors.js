@@ -152,11 +152,14 @@ const CONNECTION_ERROR_CODES = [
     'ECONNCLOSED', // mssql
     'ENOTOPEN', // mssql
     'ESOCKET', // mssql/tedious
-    // PostgreSQL (SQLSTATE): the server ends the session when it shuts down or restarts, and refuses
-    // connections while it starts. pg passes these to the statement that was running.
-    '57P01', // admin_shutdown
+    // PostgreSQL (SQLSTATE): the server has ended the session, e.g. when it shuts down or restarts, or
+    // refuses connections while it starts. pg passes these to the statement that was running. Unlike
+    // the severity text (see isConnectionError()), the codes do not depend on lc_messages.
+    '57P01', // admin_shutdown, also pg_terminate_backend()
     '57P02', // crash_shutdown
     '57P03', // cannot_connect_now
+    '57P04', // database_dropped
+    '57P05', // idle_session_timeout
     '08000', // connection_exception
     '08003', // connection_does_not_exist
     '08006', // connection_failure
@@ -198,6 +201,14 @@ function isConnectionError(err) {
     const error = err;
     // mysql2 marks every error after which the connection cannot be used as fatal
     if (error.fatal === true) {
+        return true;
+    }
+    // pg: the server ends the session after every FATAL or PANIC error, e.g. 57P01 when the backend is
+    // terminated. pg notices that only when the socket closes a moment later, so the client went back
+    // into the pool, and the next statement on it failed with "Connection terminated unexpectedly".
+    // pg takes the severity from the localized field, so a server with e.g. Russian messages does not
+    // send "FATAL"; the codes in CONNECTION_ERROR_CODES cover the usual cases there.
+    if (error.severity === 'FATAL' || error.severity === 'PANIC') {
         return true;
     }
     if (typeof error.code === 'string' && CONNECTION_ERROR_CODES.includes(error.code)) {
