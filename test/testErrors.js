@@ -115,6 +115,28 @@ describe('Test isConnectionError', function () {
         // pg
         assert.strictEqual(isConnectionError(err('Client was closed and is not queryable')), true);
         assert.strictEqual(isConnectionError(err('Connection terminated unexpectedly')), true);
+        // pg: the server ends the session on shutdown/restart and refuses connections while it starts
+        assert.strictEqual(
+            isConnectionError(err('terminating connection due to administrator command', { code: '57P01' })),
+            true,
+        );
+        assert.strictEqual(isConnectionError(err('the database system is starting up', { code: '57P03' })), true);
+        assert.strictEqual(isConnectionError(err('connection failure', { code: '08006' })), true);
+        assert.strictEqual(isConnectionError(err('write ECONNABORTED', { code: 'ECONNABORTED' })), true);
+        // pg: the server ends the session after every FATAL error, also with a code that is not in the list
+        assert.strictEqual(
+            isConnectionError(
+                err('terminating connection due to idle-in-transaction timeout', { code: '25P03', severity: 'FATAL' }),
+            ),
+            true,
+        );
+        // a server with localized messages does not send "FATAL": the code alone is enough
+        assert.strictEqual(
+            isConnectionError(
+                err('завершение подключения по команде администратора', { code: '57P01', severity: 'ВАЖНО' }),
+            ),
+            true,
+        );
         // mssql
         assert.strictEqual(isConnectionError(err('Connection is closed.', { code: 'ECONNCLOSED' })), true);
         // sqlite3
@@ -134,6 +156,13 @@ describe('Test isConnectionError', function () {
             false,
         );
         assert.strictEqual(isConnectionError(err('relation "ts_number" does not exist', { code: '42P01' })), false);
+        // pg: a cancelled statement is an ERROR, the session goes on
+        assert.strictEqual(
+            isConnectionError(
+                err('canceling statement due to statement timeout', { code: '57014', severity: 'ERROR' }),
+            ),
+            false,
+        );
         // an SQL error whose text quotes the statement does not count, even if it contains a pattern
         assert.strictEqual(
             isConnectionError(

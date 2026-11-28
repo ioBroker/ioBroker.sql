@@ -50,6 +50,7 @@ const values_1 = require("./lib/values");
 const password_1 = require("./lib/password");
 const names_1 = require("./lib/names");
 const statement_1 = require("./lib/statement");
+const sql_string_1 = require("./lib/sql-string");
 const statistics_1 = require("./lib/statistics");
 const postgresql_client_1 = require("./lib/postgresql-client");
 const sqlite3_client_1 = require("./lib/sqlite3-client");
@@ -865,7 +866,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
                         }, 30000);
                         return;
                     }
-                    _client.execute(`CREATE DATABASE ${this.config.dbname};`, (err) => {
+                    // quoted: unquoted, PostgreSQL folds the name to lower case and refuses `-`
+                    const create = `CREATE DATABASE ${(0, sql_string_1.quotePgIdentifier)(this.config.dbname)};`;
+                    _client.execute(create, (err) => {
                         _client.disconnect();
                         const typedError = err;
                         if (typedError && typedError.code !== '42P04') {

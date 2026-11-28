@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.buildMySQLOptions = buildMySQLOptions;
+exports.splitServer = splitServer;
 /**
  * Build the mysql2 connection options for a configuration.
  *
@@ -34,5 +35,28 @@ function buildMySQLOptions(config) {
         port: config.port || undefined,
         ssl,
     };
+}
+/**
+ * Split the host of the MS SQL settings into server and port.
+ *
+ * The host may carry the port (`db.example:1433`). It used to be cut at the first colon, so an IPv6
+ * address like `2001:db8::1` became the server `2001` with the port `NaN` (#587). An IPv6 address
+ * with a port is written in brackets: `[2001:db8::1]:1433`.
+ *
+ * @param server the host as configured
+ * @returns the server without port, and the port if one was given
+ */
+function splitServer(server) {
+    // [2001:db8::1]:1433 or [2001:db8::1]
+    const bracketed = /^\[([^\]]+)\](?::(\d+))?$/.exec(server);
+    if (bracketed) {
+        return bracketed[2] ? { server: bracketed[1], port: parseInt(bracketed[2], 10) } : { server: bracketed[1] };
+    }
+    // host:port - with more than one colon it is an IPv6 address without port
+    const parts = server.split(':');
+    if (parts.length === 2 && /^\d+$/.test(parts[1])) {
+        return { server: parts[0], port: parseInt(parts[1], 10) };
+    }
+    return { server };
 }
 //# sourceMappingURL=connection-options.js.map

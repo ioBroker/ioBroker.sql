@@ -7,6 +7,7 @@ exports.MSSQLClientPool = exports.MSSQLClient = void 0;
 const connection_factory_1 = require("./connection-factory");
 const sql_client_1 = __importDefault(require("./sql-client"));
 const sql_client_pool_1 = require("./sql-client-pool");
+const connection_options_1 = require("./connection-options");
 class MSSQLConnectionFactory extends connection_factory_1.ConnectionFactory {
     ConnectionPool;
     Request;
@@ -22,10 +23,10 @@ class MSSQLConnectionFactory extends connection_factory_1.ConnectionFactory {
             e => callback(new Error(`Node.js DB driver "mssql" could not be loaded: ${e}`)));
             return;
         }
-        const pos = options.server.indexOf(':');
-        if (pos !== -1) {
-            options.port = parseInt(options.server.substring(pos + 1), 10);
-            options.server = options.server.substring(0, pos);
+        const { server, port } = (0, connection_options_1.splitServer)(options.server);
+        options.server = server;
+        if (port) {
+            options.port = port;
         }
         options.pool ||= {};
         options.pool.min = 0;
