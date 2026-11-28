@@ -7,8 +7,6 @@ const setup = require('./lib/setup');
 
 let objects = null;
 let states = null;
-let onStateChanged = null;
-let sendToID = 1;
 
 const adapterShortName = setup.adapterName.substring(setup.adapterName.indexOf('.') + 1);
 
@@ -49,26 +47,6 @@ function checkConnectionOfAdapter(cb, counter) {
     });
 }
 
-function sendTo(target, command, message, callback) {
-    onStateChanged = function (id, state) {
-        if (id === 'messagebox.system.adapter.test.0') {
-            callback(state.message);
-        }
-    };
-
-    states.pushMessage(`system.adapter.${target}`, {
-        command: command,
-        message: message,
-        from: 'system.adapter.test.0',
-        callback: {
-            message: message,
-            id: sendToID++,
-            ack: false,
-            time: new Date().getTime(),
-        },
-    });
-}
-
 describe(`Test ${__filename}`, function () {
     before(`Test ${__filename} Start js-controller`, function (_done) {
         this.timeout(600000); // because of first install from npm
@@ -92,15 +70,12 @@ describe(`Test ${__filename}`, function () {
 
                     setup.startController(
                         true,
-                        function (id, obj) {},
-                        function (id, state) {
-                            if (onStateChanged) onStateChanged(id, state);
-                        },
+                        () => {},
+                        () => {},
                         async (_objects, _states) => {
                             objects = _objects;
                             states = _states;
                             await objects.setObjectAsync('system.adapter.test.0', { common: {}, type: 'instance' });
-                            states.subscribeMessage('system.adapter.test.0');
                             _done();
                         },
                     );
