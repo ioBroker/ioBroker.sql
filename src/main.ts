@@ -45,6 +45,7 @@ import { isSameValue, parseLimit } from './lib/values';
 import { isPlainPassword } from './lib/password';
 import { pickRowByName } from './lib/names';
 import { statementToString } from './lib/statement';
+import { quotePgIdentifier } from './lib/sql-string';
 import {
     estimateBytes,
     resolveStatus,
@@ -999,7 +1000,9 @@ export class SqlAdapter extends Adapter {
                         return;
                     }
 
-                    _client.execute(`CREATE DATABASE ${this.config.dbname};`, (err: Error | null): void => {
+                    // quoted: unquoted, PostgreSQL folds the name to lower case and refuses `-`
+                    const create = `CREATE DATABASE ${quotePgIdentifier(this.config.dbname)};`;
+                    _client.execute(create, (err: Error | null): void => {
                         _client.disconnect();
                         const typedError: {
                             code: string;

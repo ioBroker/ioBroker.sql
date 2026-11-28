@@ -155,11 +155,20 @@ export function counterTypeMismatch(id: string, storageType: string | number | u
 const CONNECTION_ERROR_CODES = [
     'PROTOCOL_CONNECTION_LOST', // mysql2: server closed the socket (e.g. after wait_timeout)
     'ECONNRESET',
+    'ECONNABORTED',
     'EPIPE',
     'ETIMEDOUT',
     'ECONNCLOSED', // mssql
     'ENOTOPEN', // mssql
     'ESOCKET', // mssql/tedious
+    // PostgreSQL (SQLSTATE): the server ends the session when it shuts down or restarts, and refuses
+    // connections while it starts. pg passes these to the statement that was running.
+    '57P01', // admin_shutdown
+    '57P02', // crash_shutdown
+    '57P03', // cannot_connect_now
+    '08000', // connection_exception
+    '08003', // connection_does_not_exist
+    '08006', // connection_failure
     // the server cannot be reached at all (while connecting)
     'ECONNREFUSED',
     'EHOSTUNREACH',

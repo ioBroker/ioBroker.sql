@@ -115,6 +115,14 @@ describe('Test isConnectionError', function () {
         // pg
         assert.strictEqual(isConnectionError(err('Client was closed and is not queryable')), true);
         assert.strictEqual(isConnectionError(err('Connection terminated unexpectedly')), true);
+        // pg: the server ends the session on shutdown/restart and refuses connections while it starts
+        assert.strictEqual(
+            isConnectionError(err('terminating connection due to administrator command', { code: '57P01' })),
+            true,
+        );
+        assert.strictEqual(isConnectionError(err('the database system is starting up', { code: '57P03' })), true);
+        assert.strictEqual(isConnectionError(err('connection failure', { code: '08006' })), true);
+        assert.strictEqual(isConnectionError(err('write ECONNABORTED', { code: 'ECONNABORTED' })), true);
         // mssql
         assert.strictEqual(isConnectionError(err('Connection is closed.', { code: 'ECONNCLOSED' })), true);
         // sqlite3

@@ -42,6 +42,7 @@ export interface MySQLConnection {
 export interface SQLite3Database {
     close(callback?: (err: Error | null) => void): void;
     all<T>(sql: string, params: Array<unknown>, callback: (err: Error | null, rows?: Array<T>) => void): void;
+    configure(option: 'busyTimeout', value: number): void;
 }
 
 /** The two `new sqlite3.Database(...)` overloads this adapter calls. */

@@ -11,6 +11,13 @@ import {
 
 type SQLite3Options = { fileName: string; mode?: number };
 
+/**
+ * Milliseconds a statement waits while another process holds a lock on the database file, e.g. a
+ * viewer or a backup writing it. sqlite3 waits 1 s by default; after that the insert failed with
+ * SQLITE_BUSY, which is no connection error, so its rows were lost (#587).
+ */
+export const SQLITE_BUSY_TIMEOUT = 5000;
+
 export type { SQLite3Options };
 
 export class SQLite3ConnectionFactory extends ConnectionFactory {
@@ -35,6 +42,7 @@ export class SQLite3ConnectionFactory extends ConnectionFactory {
                 if (err) {
                     callback(err);
                 } else {
+                    db.configure('busyTimeout', SQLITE_BUSY_TIMEOUT);
                     callback(null, db);
                 }
             });
@@ -44,6 +52,7 @@ export class SQLite3ConnectionFactory extends ConnectionFactory {
             if (err) {
                 callback(err);
             } else {
+                db.configure('busyTimeout', SQLITE_BUSY_TIMEOUT);
                 callback(null, db);
             }
         });
