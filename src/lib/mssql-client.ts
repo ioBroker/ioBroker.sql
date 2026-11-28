@@ -1,6 +1,7 @@
 import { ConnectionFactory } from './connection-factory';
 import SQLClient from './sql-client';
 import { SQLClientPool, type PoolConfig } from './sql-client-pool';
+import { splitServer } from './connection-options';
 
 import type { ConnectionPool, IResult, Request, config as MSSQLOptions } from 'mssql';
 
@@ -24,10 +25,10 @@ class MSSQLConnectionFactory extends ConnectionFactory {
             );
             return;
         }
-        const pos = options.server.indexOf(':');
-        if (pos !== -1) {
-            options.port = parseInt(options.server.substring(pos + 1), 10);
-            options.server = options.server.substring(0, pos);
+        const { server, port } = splitServer(options.server);
+        options.server = server;
+        if (port) {
+            options.port = port;
         }
         options.pool ||= {};
         options.pool.min = 0;

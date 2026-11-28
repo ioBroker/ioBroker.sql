@@ -115,14 +115,22 @@ describe('Test isConnectionError', function () {
         // pg
         assert.strictEqual(isConnectionError(err('Client was closed and is not queryable')), true);
         assert.strictEqual(isConnectionError(err('Connection terminated unexpectedly')), true);
-        // pg: the server ends the session after a FATAL error, before the socket is closed
+        // pg: the server ends the session on shutdown/restart and refuses connections while it starts
+        assert.strictEqual(
+            isConnectionError(err('terminating connection due to administrator command', { code: '57P01' })),
+            true,
+        );
+        assert.strictEqual(isConnectionError(err('the database system is starting up', { code: '57P03' })), true);
+        assert.strictEqual(isConnectionError(err('connection failure', { code: '08006' })), true);
+        assert.strictEqual(isConnectionError(err('write ECONNABORTED', { code: 'ECONNABORTED' })), true);
+        // pg: the server ends the session after every FATAL error, also with a code that is not in the list
         assert.strictEqual(
             isConnectionError(
-                err('terminating connection due to administrator command', { code: '57P01', severity: 'FATAL' }),
+                err('terminating connection due to idle-in-transaction timeout', { code: '25P03', severity: 'FATAL' }),
             ),
             true,
         );
-        // the same from a server with localized messages: the code alone is enough
+        // a server with localized messages does not send "FATAL": the code alone is enough
         assert.strictEqual(
             isConnectionError(
                 err('завершение подключения по команде администратора', { code: '57P01', severity: 'ВАЖНО' }),

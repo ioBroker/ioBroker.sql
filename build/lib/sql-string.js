@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.quoteSqlString = quoteSqlString;
 exports.quoteNString = quoteNString;
 exports.quoteMsIdentifier = quoteMsIdentifier;
+exports.quotePgIdentifier = quotePgIdentifier;
 exports.quotePgString = quotePgString;
 exports.numberOrNull = numberOrNull;
 exports.boolOrNull = boolOrNull;
@@ -51,6 +52,18 @@ function quoteNString(value) {
  */
 function quoteMsIdentifier(name) {
     return `[${String(name).replace(/]/g, ']]')}]`;
+}
+/**
+ * Return `name` as a PostgreSQL identifier in double quotes, e.g. a database name.
+ *
+ * Unquoted, PostgreSQL folds a name to lower case and refuses `-`: `CREATE DATABASE IoBroker` created
+ * `iobroker`, the adapter then connected to `IoBroker`, failed, and created it again every 30 s.
+ * A `"` in the name is doubled.
+ *
+ * @param name the identifier
+ */
+function quotePgIdentifier(name) {
+    return `"${String(name).replace(/"/g, '""')}"`;
 }
 /**
  * Return `value` as a PostgreSQL escape string literal (`E'...'`), including the prefix and quotes.

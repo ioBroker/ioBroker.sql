@@ -146,19 +146,23 @@ function counterTypeMismatch(id, storageType) {
 const CONNECTION_ERROR_CODES = [
     'PROTOCOL_CONNECTION_LOST', // mysql2: server closed the socket (e.g. after wait_timeout)
     'ECONNRESET',
+    'ECONNABORTED',
     'EPIPE',
     'ETIMEDOUT',
     'ECONNCLOSED', // mssql
     'ENOTOPEN', // mssql
     'ESOCKET', // mssql/tedious
-    // PostgreSQL SQLSTATE codes after which the server has ended the session: terminated by an
-    // administrator, crash of another backend, server starting or stopping, database dropped, idle
-    // session timeout. They do not depend on lc_messages, unlike the severity text (see below).
-    '57P01',
-    '57P02',
-    '57P03',
-    '57P04',
-    '57P05',
+    // PostgreSQL (SQLSTATE): the server has ended the session, e.g. when it shuts down or restarts, or
+    // refuses connections while it starts. pg passes these to the statement that was running. Unlike
+    // the severity text (see isConnectionError()), the codes do not depend on lc_messages.
+    '57P01', // admin_shutdown, also pg_terminate_backend()
+    '57P02', // crash_shutdown
+    '57P03', // cannot_connect_now
+    '57P04', // database_dropped
+    '57P05', // idle_session_timeout
+    '08000', // connection_exception
+    '08003', // connection_does_not_exist
+    '08006', // connection_failure
     // the server cannot be reached at all (while connecting)
     'ECONNREFUSED',
     'EHOSTUNREACH',

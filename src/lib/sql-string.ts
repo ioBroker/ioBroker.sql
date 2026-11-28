@@ -49,6 +49,19 @@ export function quoteMsIdentifier(name: string): string {
 }
 
 /**
+ * Return `name` as a PostgreSQL identifier in double quotes, e.g. a database name.
+ *
+ * Unquoted, PostgreSQL folds a name to lower case and refuses `-`: `CREATE DATABASE IoBroker` created
+ * `iobroker`, the adapter then connected to `IoBroker`, failed, and created it again every 30 s.
+ * A `"` in the name is doubled.
+ *
+ * @param name the identifier
+ */
+export function quotePgIdentifier(name: string): string {
+    return `"${String(name).replace(/"/g, '""')}"`;
+}
+
+/**
  * Return `value` as a PostgreSQL escape string literal (`E'...'`), including the prefix and quotes.
  *
  * A plain `'...'` literal depends on `standard_conforming_strings`: with it off - possible per
