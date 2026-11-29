@@ -73,7 +73,6 @@ export interface SqlCustomConfig extends SqlCustomConfigTyped {
     debounce: number | string;
 }
 export interface SqlAdapterConfigTyped {
-    connLink: string;
     debounce: number;
     retention: number;
     host: string;
@@ -121,7 +120,6 @@ export interface SqlAdapterConfigTyped {
 }
 
 export interface SqlAdapterConfig extends SqlAdapterConfigTyped {
-    connLink: string;
     debounce: number | string;
     retention: number | string;
     host: string;

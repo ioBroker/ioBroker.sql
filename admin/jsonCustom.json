@@ -33,6 +33,7 @@
       "newLine": true,
       "type": "checkbox",
       "label": "log changes only",
+      "help": "Write a value only if it differs from the last written value.",
       "defaultFunc": "customObj && customObj.common && customObj.common.type === 'number'",
       "xs": 12,
       "sm": 6,
@@ -73,6 +74,7 @@
       "newLine": true,
       "type": "text",
       "label": "ignore values below x",
+      "help": "Values below this number are not written. Empty = off.",
       "hidden": "!customObj || !customObj.common || customObj.common.type !== 'number'",
       "defaultFunc": "data.ignoreBelowZero ? '0' : ''",
       "validator": "((data.ignoreBelowNumber || '').toString().length === 0) || isFinite(data.ignoreBelowNumber)",
@@ -87,6 +89,7 @@
     "ignoreAboveNumber": {
       "type": "text",
       "label": "ignore values above x",
+      "help": "Values above this number are not written. Empty = off.",
       "hidden": "!customObj || !customObj.common || customObj.common.type !== 'number'",
       "validator": "((data.ignoreAboveNumber || '').toString().length === 0) || isFinite(data.ignoreAboveNumber)",
       "validatorErrorText": "Enter a number or leave the field empty",
@@ -101,6 +104,7 @@
       "newLine": true,
       "type": "checkbox",
       "label": "ignore zero or null values",
+      "help": "0 and empty values are not written.",
       "xs": 12,
       "sm": 6,
       "md": 6,
@@ -110,6 +114,7 @@
     "disableSkippedValueLogging": {
       "newLine": true,
       "label": "Disable charting optimized logging of skipped values",
+      "help": "When values are skipped (e.g. with 'log changes only'), the adapter also writes the last skipped value before the next change, so charts show the correct curve. Turn on to write only the values that pass all filters.",
       "type": "checkbox",
       "defaultFunc": "instanceObj.native.disableSkippedValueLogging || false",
       "xs": 12,
@@ -122,6 +127,7 @@
       "newLine": true,
       "type": "select",
       "label": "Store as",
+      "help": "Normally detected automatically. Choose a type only if the datapoint sometimes sends text and sometimes numbers.",
       "options": [
         {
           "value": "",
@@ -150,6 +156,7 @@
     "counter": {
       "type": "checkbox",
       "label": "Counter",
+      "help": "For meter readings that only rise, e.g. energy in kWh. If the meter is reset or replaced, the consumption is still calculated correctly.",
       "default": false,
       "hidden": "data.storageType !== 'Number'",
       "xs": 12,
@@ -175,6 +182,7 @@
       "newLine": true,
       "type": "select",
       "label": "Storage retention",
+      "help": "How long the values are kept. Older values are deleted automatically.",
       "options": [
         {
           "value": 0,
@@ -249,6 +257,7 @@
       "newLine": true,
       "type": "number",
       "label": "maximum datapoint count in RAM",
+      "help": "Values are collected in RAM and written together, at the latest every 10 minutes. 0 writes every value at once. A higher number means fewer writes to the disk, but more values lost on a power failure.",
       "min": 0,
       "max": 100000,
       "defaultFunc": "customObj && customObj.common && customObj.common.type === 'number' ? instanceObj.native.maxLength : 10",
@@ -262,6 +271,7 @@
       "newLine": true,
       "type": "text",
       "label": "Round real to",
+      "help": "Decimal places of the numbers that charts and scripts read. Empty = no rounding. The stored values are not changed.",
       "validator": "((data.round || '').toString().length === 0) || isFinite(data.round)",
       "validatorErrorText": "Enter a number or leave the field empty",
       "validatorNoSaveOnError": true,
@@ -275,6 +285,7 @@
     "enableDebugLogs": {
       "newLine": true,
       "label": "Enable enhanced debug logs for the datapoint",
+      "help": "Logs in detail why a value was written or skipped. Only visible with log level debug.",
       "type": "checkbox",
       "defaultFunc": "instanceObj.native.enableDebugLogs || false",
       "xs": 12,
@@ -322,6 +333,7 @@
     "ignoreBelowZero": {
       "type": "checkbox",
       "label": "ignore values below zero",
+      "help": "Negative values are not written.",
       "hidden": "true",
       "xs": 12,
       "sm": 6,

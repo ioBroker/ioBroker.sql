@@ -3,24 +3,38 @@
 
 ![Number of Installations](http://iobroker.live/badges/sql-installed.svg) ![Number of Installations](http://iobroker.live/badges/sql-stable.svg) [![NPM version](http://img.shields.io/npm/v/iobroker.sql.svg)](https://www.npmjs.com/package/iobroker.sql)
 [![Downloads](https://img.shields.io/npm/dm/iobroker.sql.svg)](https://www.npmjs.com/package/iobroker.sql)
-[![Tests](https://travis-ci.org/ioBroker/ioBroker.sql.svg?branch=master)](https://travis-ci.org/ioBroker/ioBroker.sql)
+[![Test and Release](https://github.com/ioBroker/ioBroker.sql/actions/workflows/test-and-release.yml/badge.svg)](https://github.com/ioBroker/ioBroker.sql/actions/workflows/test-and-release.yml)
 
-[![NPM](https://nodei.co/npm/iobroker.sql.png?downloads=true)](https://nodei.co/npm/iobroker.sql/) 
+This adapter stores the history of ioBroker datapoints in an SQL database, so you can show it in charts
+and use it in scripts. It supports SQLite, MySQL/MariaDB, PostgreSQL and Microsoft SQL Server.
 
-This adapter saves state history into SQL DB.
+**This adapter uses Sentry libraries to automatically report exceptions and code errors to the developers.** For more details and for information how to disable the error reporting, see [Sentry-Plugin Documentation](https://github.com/ioBroker/plugin-sentry#plugin-sentry)!
 
-Supports PostgreSQL, mysql, Microsoft SQL Server and sqlite.
-You can leave port 0 if the default port is desired.
+## Getting started
 
-**This adapter uses Sentry libraries to automatically report exceptions and code errors to the developers.** For more details and for information how to disable the error reporting, see [Sentry-Plugin Documentation](https://github.com/ioBroker/plugin-sentry#plugin-sentry)! Sentry reporting is used starting with js-controller 3.0.
+1. **Choose a database** on the *DB settings* tab of the instance:
+   - **SQLite**: nothing to install, the history is a single file on the ioBroker computer. Good for a
+     few dozen datapoints.
+   - **MySQL in Docker**: if Docker runs on the ioBroker computer, turn on *Use self-hosted MySQL in
+     Docker*. The adapter creates the container and fills in the connection itself.
+   - **Your own database server** (MySQL/MariaDB, PostgreSQL, MS SQL, also one at your web host): create a
+     user for ioBroker (see [Database installation tips](#database-installation-tips)) and enter host,
+     user and password.
+2. Press **Test connection**, then save. The adapter creates the database and its tables itself.
+3. **Turn on logging for a datapoint**: in the admin go to *Objects*, click the gear icon at the end of
+   the row of the datapoint, open the section of *sql.0*, switch on *Enabled* and save. The settings on
+   the *Default settings* tab of the instance are pre-filled there.
+4. **Look at the data**: the same gear icon shows the stored values as table and chart, the *Data browser*
+   tab of the instance lists all of them, and charts in vis (e.g. with the Flot or eCharts adapter) read
+   them from here.
 
-## Settings
+Every setting has a short explanation below its field. The sections below describe them in more detail.
 
 ## Connection Settings
 - **DB Type**: Type of the SQL DB: MySQL, PostgreSQL, MS-SQL or SQLite3
 - **Host**: IP address or host name with SQL Server. MS SQL also takes the port here (`192.168.1.5:1433`); an IPv6 address with port goes in brackets (`[2001:db8::1]:1433`)
 - **Unix socket** (MySQL only): Path of a local unix socket, e.g. `/var/run/mysqld/mysqld.sock`. When set, the adapter connects through that socket and ignores Host and Port, which are hidden. Useful when the server runs on the same machine — it is faster than TCP — and it is the only way to reach a database on the Docker host from a container on a macvlan network.
-- **Port**: Port of SQL Server (leave blank if not sure)
+- **Port**: Port of SQL Server. Leave it empty or 0 for the usual port of the database.
 - **Database name**: Database name. Default iobroker
 - **User**: Username for SQL. Must exist in the DB.
 - **Password**: Password for SQL. It is stored encrypted in ioBroker.
@@ -67,15 +81,12 @@ ALTER TABLE [iobroker].dbo.ts_string ALTER COLUMN val nvarchar(max);
 ```
 
 ### SQLite:
-is a "file"-DB and cannot manage too many events. If you have a big amount of data, use the real DB, like PostgreSQL and co.
+Nothing to install: the database is a single file (setting *File for sqlite*, by default
+`iobroker-data/sqlite/sqlite.db` in the ioBroker folder). Include that file in your backup. SQLite writes one request after the other, so it is
+meant for a few dozen datapoints. For many datapoints or a long history use MySQL/MariaDB or PostgreSQL.
 
-SQLite DB must not be installed extra. It is just a file on disk, but to install it you require build tools on your system. For linux, just write:
-
-```bash
-sudo apt-get install build-essential
-```
-
-For windows install node.js with the "Automatically install the necessary tools..."-option and then rebuild the native SQLite module, e.g:
+If the instance logs that the `sqlite3` module cannot be loaded (e.g. after a Node.js update), rebuild it
+on the ioBroker computer:
 
 ```bash
 iobroker stop sql
@@ -102,9 +113,6 @@ If required, edit */etc/mysql/my.cnf* to set bind to IP-Address for remote conne
 
 On the "windows" it can be easily installed via installer: https://dev.mysql.com/downloads/installer/.
 
-Pay attention to the authentication method. The new encryption algorithm in MySQL 8.0 is not yet supported by `node.js` and you must select legacy authentication method.
-
-![Windows](img/WindowsMySQLinstaller.png)
 
 #### Emojis and upper/lower case in an existing database
 
@@ -420,15 +428,6 @@ The export reads the range in time windows of a few thousand values each, every 
 millions of rows for an `OFFSET`. A very large export still takes a while and needs the memory of the
 browser for the whole file.
 
-The component is a JSON-Config `custom` component. Its sources are in `src-admin`, the built bundle in
-`admin/custom` is committed:
-
-```bash
-npm run npm:admin      # install the dependencies of the component (only once)
-npm run build:admin    # clean, build and copy into admin/custom
-cd src-admin && npm start   # development server on http://localhost:4173
-```
-
 The datapoint list comes from the message **getDatapoints**, which can also be used from scripts:
 
 ```js
@@ -677,12 +676,26 @@ sendTo('sql.0', 'getEnabledDPs', {}, function (result) {
 });
 ```
 
+## For developers
+
+The data browser is a JSON-Config `custom` component. Its sources are in `src-admin`, the built bundle in
+`admin/custom` is committed:
+
+```bash
+npm run npm:admin      # install the dependencies of the component (only once)
+npm run build:admin    # clean, build and copy into admin/custom
+cd src-admin && npm start   # development server on http://localhost:4173
+```
+
 <!--
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
 
 ## Changelog
+### **WORK IN PROGRESS**
+* (@Schimi1983) Settings: every setting has a short explanation below its field; the README starts with a short guide for beginners. Port limit 65535, a `getHistory` for a datapoint that was never logged no longer logs a warning (#587)
+
 ### 4.8.1 (2026-11-28)
 * (@Schimi1983) While the database is not reachable, the values are kept for the next write without trying a new connection for every value, and without an error line per value; writes waiting for a connection no longer stay in memory until the database is back. The regular flush of the buffers and the stop use at most 10 connections at once instead of up to 100 (#587)
 * (@Schimi1983) Fewer lost values in special setups: PostgreSQL restarts (`57P01`, `57P03`, ...) and aborted connections count as connection errors, so the values are kept for the next write; SQLite waits up to 5 s instead of 1 s for a file that another program has locked; the PostgreSQL database name keeps its upper case letters and may contain `-`; an MS SQL server given as IPv6 address works, with a port in brackets: `[2001:db8::1]:1433` (#587)
