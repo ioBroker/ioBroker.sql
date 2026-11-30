@@ -460,6 +460,17 @@ function installJsController(cb) {
                         cwd: rootDir + 'tmp/',
                         stdio: [0, 1, 2],
                     });
+                    // js-controller 7 ran "setup first" in its install script, 8 no longer does: without
+                    // it no iobroker-data/iobroker.json is created and checkIsControllerInstalled() waits
+                    // until it gives up. Run it here when the install did not.
+                    if (!fs.existsSync(rootDir + 'tmp/' + appName + '-data/' + appName + '.json')) {
+                        console.log('installJsController: run setup first');
+                        // execFileSync: no shell, the path only goes in as an argument
+                        child_process.execFileSync(process.execPath, [appName + '.js', 'setup', 'first'], {
+                            cwd: rootDir + 'tmp/node_modules/' + appName + '.js-controller',
+                            stdio: [0, 1, 2],
+                        });
+                    }
                 } else {
                     console.log('Setup js-controller...');
                     let __pid;
