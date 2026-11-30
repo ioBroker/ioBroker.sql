@@ -465,7 +465,8 @@ function installJsController(cb) {
                     // until it gives up. Run it here when the install did not.
                     if (!fs.existsSync(rootDir + 'tmp/' + appName + '-data/' + appName + '.json')) {
                         console.log('installJsController: run setup first');
-                        child_process.execSync('node ' + appName + '.js setup first', {
+                        // execFileSync: no shell, the path only goes in as an argument
+                        child_process.execFileSync(process.execPath, [appName + '.js', 'setup', 'first'], {
                             cwd: rootDir + 'tmp/node_modules/' + appName + '.js-controller',
                             stdio: [0, 1, 2],
                         });
