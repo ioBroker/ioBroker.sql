@@ -4069,7 +4069,12 @@ export class SqlAdapter extends Adapter {
             // read or create in DB
             return this.getId(options.id, null, err => {
                 if (err) {
-                    this.log.warn(`Cannot get index of "${options.id}": ${err}`);
+                    // a datapoint that was never logged, e.g. a chart asks for it: no reason to warn
+                    if (err.message === 'id not found') {
+                        this.log.debug(`No history for "${options.id}": it was never logged`);
+                    } else {
+                        this.log.warn(`Cannot get index of "${options.id}": ${err}`);
+                    }
                     sendResponse(this, msg, options.id!, options, [], startTime);
                 } else {
                     this.getHistorySql(msg);
