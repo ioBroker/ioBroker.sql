@@ -7,7 +7,7 @@ const assert = require('node:assert');
 // PostgreSQL CI job.
 const PostgreSQL = require('../build/lib/postgresql');
 
-const VALUES = [12345.678, 1234567.89, 98765432.1, 0.1 + 0.2, -0.000123456789];
+const VALUES = [12345.678, 1234567.8, 1234567.89, 98765432.1, 0.1 + 0.2, -0.000123456789];
 
 function rows(index, table, values) {
     return values.map((val, i) => ({ table, state: { val, ts: 1000 + i, ack: true, q: 0 }, from: 1 }));

@@ -14,7 +14,7 @@ const PASS = process.env.SQL_PASS || 'Password12!';
 const NEW = '__iob-precision-new__';
 const OLD = '__iob-precision-old__';
 
-const VALUES = [12345.678, 1234567.89, 98765432.1, 0.1 + 0.2, -0.000123456789];
+const VALUES = [12345.678, 1234567.8, 1234567.89, 98765432.1, 0.1 + 0.2, -0.000123456789];
 
 function rows(table, values) {
     return values.map((val, i) => ({ table, state: { val, ts: 1000 + i, ack: true, q: 0 }, from: 1 }));
