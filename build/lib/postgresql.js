@@ -20,14 +20,24 @@ exports.update = update;
 exports.getRawEntries = getRawEntries;
 exports.getRawEntriesCount = getRawEntriesCount;
 const sql_string_1 = require("./sql-string");
+/**
+ * Statements that create the tables.
+ *
+ * `val` of the numbers is `DOUBLE PRECISION` (8 bytes, about 15 digits). Before #587 it was `REAL`, a
+ * 4-byte float with about 7 digits: a meter reading of 1234567.89 came back as 1234567.9. Tables of
+ * older versions keep `REAL`; the README has the `ALTER TABLE` to change them.
+ *
+ * @param _dbName not used: PostgreSQL connects to the database itself
+ * @param _doNotCreateDatabase not used
+ */
 function init(_dbName, _doNotCreateDatabase) {
     return [
         'CREATE TABLE sources    (id SERIAL NOT NULL PRIMARY KEY, name TEXT);',
         'CREATE TABLE datapoints (id SERIAL NOT NULL PRIMARY KEY, name TEXT, type INTEGER);',
-        'CREATE TABLE ts_number  (id INTEGER NOT NULL, ts BIGINT, val REAL,    ack BOOLEAN, _from INTEGER, q INTEGER, PRIMARY KEY(id, ts));',
+        'CREATE TABLE ts_number  (id INTEGER NOT NULL, ts BIGINT, val DOUBLE PRECISION, ack BOOLEAN, _from INTEGER, q INTEGER, PRIMARY KEY(id, ts));',
         'CREATE TABLE ts_string  (id INTEGER NOT NULL, ts BIGINT, val TEXT,    ack BOOLEAN, _from INTEGER, q INTEGER, PRIMARY KEY(id, ts));',
         'CREATE TABLE ts_bool    (id INTEGER NOT NULL, ts BIGINT, val BOOLEAN, ack BOOLEAN, _from INTEGER, q INTEGER, PRIMARY KEY(id, ts));',
-        'CREATE TABLE ts_counter (id INTEGER NOT NULL, ts BIGINT, val REAL);',
+        'CREATE TABLE ts_counter (id INTEGER NOT NULL, ts BIGINT, val DOUBLE PRECISION);',
     ];
 }
 function destroy(_dbName, _doNotCreateDatabase) {
