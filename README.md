@@ -694,6 +694,7 @@ cd src-admin && npm start   # development server on http://localhost:4173
 
 ## Changelog
 ### **WORK IN PROGRESS**
+* (@GermanBluefox) js-controller 8 no longer lists the port of the database server as a port used by the instance: the adapter only connects to it. Listed are the ports of the MySQL and phpMyAdmin containers, if they are enabled
 * (@Schimi1983) Settings: every setting has a short explanation below its field; the README starts with a short guide for beginners. Port limit 65535, a `getHistory` for a datapoint that was never logged no longer logs a warning (#587)
 
 ### 4.8.1 (2026-11-28)

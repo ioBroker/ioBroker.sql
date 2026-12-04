@@ -44,6 +44,7 @@ import {
 import { isSameValue, parseLimit } from './lib/values';
 import { isPlainPassword } from './lib/password';
 import { pickRowByName } from './lib/names';
+import { dockerTcpPorts, registerTcpPorts } from './lib/usedResources';
 import { statementToString } from './lib/statement';
 import { quotePgIdentifier } from './lib/sql-string';
 import {
@@ -5620,6 +5621,9 @@ export class SqlAdapter extends Adapter {
 
         // Normalize adapter config
         const config = this.normalizeAdapterConfig(this.config);
+
+        // The containers publish their ports on this host, so js-controller 8 lists them as used by this instance
+        void registerTcpPorts(this, dockerTcpPorts(config));
 
         this.sqlFuncs = SQLFuncs[config.dbtype];
 
