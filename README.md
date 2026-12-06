@@ -20,13 +20,14 @@ and use it in scripts. It supports SQLite, MySQL/MariaDB, PostgreSQL and Microso
    - **Your own database server** (MySQL/MariaDB, PostgreSQL, MS SQL, also one at your web host): create a
      user for ioBroker (see [Database installation tips](#database-installation-tips)) and enter host,
      user and password.
-2. Press **Test connection**, then save. The adapter creates the database and its tables itself.
+2. Press **Test connection**, then save. The adapter creates the database and its tables itself
+   (details: [Connection Settings](#connection-settings)).
 3. **Turn on logging for a datapoint**: in the admin go to *Objects*, click the gear icon at the end of
    the row of the datapoint, open the section of *sql.0*, switch on *Enabled* and save. The settings on
-   the *Default settings* tab of the instance are pre-filled there.
+   the *Default settings* tab of the instance are pre-filled there (see [Default Settings](#default-settings)).
 4. **Look at the data**: the same gear icon shows the stored values as table and chart, the *Data browser*
-   tab of the instance lists all of them, and charts in vis (e.g. with the Flot or eCharts adapter) read
-   them from here.
+   tab of the instance lists all of them (see [Data browser and export](#data-browser-and-export)), and
+   charts in vis (e.g. with the Flot or eCharts adapter) read them from here.
 
 Every setting has a short explanation below its field. The sections below describe them in more detail.
 
@@ -78,6 +79,21 @@ To convert existing tables: stop the SQL instance and make a backup of the datab
 ALTER TABLE [iobroker].dbo.datapoints ALTER COLUMN name nvarchar(255) COLLATE Latin1_General_100_CS_AS_SC;
 ALTER TABLE [iobroker].dbo.sources ALTER COLUMN name nvarchar(255) COLLATE Latin1_General_100_CS_AS_SC;
 ALTER TABLE [iobroker].dbo.ts_string ALTER COLUMN val nvarchar(max);
+```
+
+Numbers: tables that the adapter creates now store numbers with about 15 digits. Older tables keep about 7 digits, e.g. a meter reading of `12345.678` comes back as `12345.677734375`. Existing tables are not changed automatically. To convert them: stop the SQL instance, make a backup of the database and run these commands (replace `iobroker` with the name of your database). They rewrite both tables, which takes a while and blocks the tables on a large database. **Values that are already stored stay rounded** (e.g. still `12345.677734375`); only values written after the conversion keep all digits.
+
+```sql
+ALTER TABLE [iobroker].dbo.ts_number ALTER COLUMN val FLOAT;
+ALTER TABLE [iobroker].dbo.ts_counter ALTER COLUMN val FLOAT;
+```
+
+### PostgreSQL:
+Numbers: tables that the adapter creates now store numbers with about 15 digits. Older tables keep about 7 digits, e.g. a meter reading of `1234567.89` comes back as `1234567.9`. Existing tables are not changed automatically. To convert them: stop the SQL instance, make a backup of the database, connect to the database of the adapter and run these commands (PostgreSQL 12 or newer). They rewrite both tables, which takes a while and blocks the tables on a large database. **Values that are already stored stay rounded** (e.g. still `1234567.9`); only values written after the conversion keep all digits. The commands convert via text on purpose: a plain `ALTER COLUMN val TYPE DOUBLE PRECISION` would show the stored values with their binary digits, e.g. `12345.678` as `12345.677734375`.
+
+```sql
+ALTER TABLE ts_number ALTER COLUMN val TYPE DOUBLE PRECISION USING val::text::double precision;
+ALTER TABLE ts_counter ALTER COLUMN val TYPE DOUBLE PRECISION USING val::text::double precision;
 ```
 
 ### SQLite:
@@ -695,6 +711,7 @@ cd src-admin && npm start   # development server on http://localhost:4173
 ## Changelog
 ### **WORK IN PROGRESS**
 * (@GermanBluefox) Updated packages: the database drivers `mssql` 12.8 and `mysql2` 3.26, `@iobroker/plugin-docker` 1.4, and the libraries of the data browser in the settings
+* (@Schimi1983) PostgreSQL and MS SQL: new tables store numbers with about 15 digits instead of 7 (`DOUBLE PRECISION` / `FLOAT` instead of `REAL`), so meter readings are no longer rounded; the README explains how to convert existing tables (#587)
 
 ### 4.8.2 (2026-12-04)
 * (@GermanBluefox) js-controller 8 no longer lists the port of the database server as a port used by the instance: the adapter only connects to it. Listed are the ports of the MySQL and phpMyAdmin containers, if they are enabled

@@ -65,7 +65,8 @@ const NAME = 'nvarchar(255) COLLATE Latin1_General_100_CS_AS_SC';
  * Statements that create the database (unless it exists already) and the tables of the adapter.
  *
  * Only new tables get `NAME` and `nvarchar(max)` for `ts_string`; existing tables are not changed. The README
- * explains how to convert them by hand.
+ * explains how to convert them by hand. The same holds for `val` of the numbers: `FLOAT` (8 bytes, about 15
+ * digits) instead of `REAL` (4 bytes, about 7 digits: 12345.678 came back as 12345.677734375, #587).
  *
  * @param dbName name of the database
  * @param doNotCreateDatabase the database was created outside the adapter (e.g. by a hoster)
@@ -75,13 +76,13 @@ export function init(dbName: string, doNotCreateDatabase?: boolean): string[] {
     const commands = [
         `CREATE TABLE ${db}.dbo.sources     (id INTEGER NOT NULL PRIMARY KEY IDENTITY(1,1), name ${NAME});`,
         `CREATE TABLE ${db}.dbo.datapoints  (id INTEGER NOT NULL PRIMARY KEY IDENTITY(1,1), name ${NAME}, type INTEGER);`,
-        `CREATE TABLE ${db}.dbo.ts_number   (id INTEGER, ts BIGINT, val REAL, ack BIT, _from INTEGER, q INTEGER);`,
+        `CREATE TABLE ${db}.dbo.ts_number   (id INTEGER, ts BIGINT, val FLOAT, ack BIT, _from INTEGER, q INTEGER);`,
         `CREATE INDEX i_id on ${db}.dbo.ts_number (id, ts);`,
         `CREATE TABLE ${db}.dbo.ts_string   (id INTEGER, ts BIGINT, val nvarchar(max), ack BIT, _from INTEGER, q INTEGER);`,
         `CREATE INDEX i_id on ${db}.dbo.ts_string (id, ts);`,
         `CREATE TABLE ${db}.dbo.ts_bool     (id INTEGER, ts BIGINT, val BIT,  ack BIT, _from INTEGER, q INTEGER);`,
         `CREATE INDEX i_id on ${db}.dbo.ts_bool (id, ts);`,
-        `CREATE TABLE ${db}.dbo.ts_counter  (id INTEGER, ts BIGINT, val REAL);`,
+        `CREATE TABLE ${db}.dbo.ts_counter  (id INTEGER, ts BIGINT, val FLOAT);`,
         `CREATE INDEX i_id on ${db}.dbo.ts_counter (id, ts);`,
     ];
     if (!doNotCreateDatabase) {
