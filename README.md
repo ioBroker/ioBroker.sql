@@ -710,9 +710,11 @@ cd src-admin && npm start   # development server on http://localhost:4173
 
 ## Changelog
 ### **WORK IN PROGRESS**
+* (@Schimi1983) With *log changes only*, a relog interval and a block time, a change back to the previous value after a relog is no longer lost; a counter no longer reports a wrong type while the type of a new datapoint is not known yet (#587)
+
+### 4.8.3 (2026-12-06)
 * (@GermanBluefox) Updated packages: the database drivers `mssql` 12.8 and `mysql2` 3.26, `@iobroker/plugin-docker` 1.4, and the libraries of the data browser in the settings
 * (@Schimi1983) PostgreSQL and MS SQL: new tables store numbers with about 15 digits instead of 7 (`DOUBLE PRECISION` / `FLOAT` instead of `REAL`), so meter readings are no longer rounded; the README explains how to convert existing tables (#587)
-* (@Schimi1983) With *log changes only*, a relog interval and a block time, a change back to the previous value after a relog is no longer lost; a counter no longer reports a wrong type while the type of a new datapoint is not known yet (#587)
 
 ### 4.8.2 (2026-12-04)
 * (@GermanBluefox) js-controller 8 no longer lists the port of the database server as a port used by the instance: the adapter only connects to it. Listed are the ports of the MySQL and phpMyAdmin containers, if they are enabled
@@ -731,9 +733,6 @@ cd src-admin && npm start   # development server on http://localhost:4173
 ### 4.7.0 (2026-11-23)
 * (@GermanBluefox) Fixed: getHistory checks the range of `percentile` (0-100) and `quantile` (0-1) only for these aggregates (misplaced parentheses in the check)
 * (@GermanBluefox) Added the standard commands of the shared catalog: history.aggregate (one number for a period: min, max, avg, sum, count, delta, first, last, integral, duration) and history.lastChange; getHistory is marked as history.getHistory
-
-### 4.6.0 (2026-11-19)
-* (@GermanBluefox) Added the message "help": a description of all messages for AI agents (e.g. pi-agent), and `common.supportedMessages.help`
 
 [Older changelogs can be found there](CHANGELOG_OLD.md)
 
