@@ -712,6 +712,7 @@ cd src-admin && npm start   # development server on http://localhost:4173
 ### **WORK IN PROGRESS**
 * (@GermanBluefox) Updated packages: the database drivers `mssql` 12.8 and `mysql2` 3.26, `@iobroker/plugin-docker` 1.4, and the libraries of the data browser in the settings
 * (@Schimi1983) PostgreSQL and MS SQL: new tables store numbers with about 15 digits instead of 7 (`DOUBLE PRECISION` / `FLOAT` instead of `REAL`), so meter readings are no longer rounded; the README explains how to convert existing tables (#587)
+* (@Schimi1983) With *log changes only*, a relog interval and a block time, a change back to the previous value after a relog is no longer lost; a counter no longer reports a wrong type while the type of a new datapoint is not known yet (#587)
 
 ### 4.8.2 (2026-12-04)
 * (@GermanBluefox) js-controller 8 no longer lists the port of the database server as a port used by the instance: the adapter only connects to it. Listed are the ports of the MySQL and phpMyAdmin containers, if they are enabled
