@@ -49,6 +49,7 @@ const messages_1 = require("./lib/messages");
 const values_1 = require("./lib/values");
 const password_1 = require("./lib/password");
 const names_1 = require("./lib/names");
+const usedResources_1 = require("./lib/usedResources");
 const statement_1 = require("./lib/statement");
 const sql_string_1 = require("./lib/sql-string");
 const statistics_1 = require("./lib/statistics");
@@ -4680,6 +4681,8 @@ class SqlAdapter extends adapter_core_1.Adapter {
         }
         // Normalize adapter config
         const config = this.normalizeAdapterConfig(this.config);
+        // The containers publish their ports on this host, so js-controller 8 lists them as used by this instance
+        void (0, usedResources_1.registerTcpPorts)(this, (0, usedResources_1.dockerTcpPorts)(config));
         this.sqlFuncs = SQLFuncs[config.dbtype];
         if (config.dockerMysql?.enabled) {
             // Check that the user 'iobroker' exists
