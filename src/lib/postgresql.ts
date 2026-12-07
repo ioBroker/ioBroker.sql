@@ -290,6 +290,139 @@ export function getHistory(
     return query;
 }
 
+/** The aggregates that getAggregatedHistory() can prepare in the database */
+export type DbAggregate = 'min' | 'max' | 'minmax' | 'average' | 'total';
+
+/**
+ * Aggregated history read of one numeric datapoint, with the heavy part done by PostgreSQL (#516). The
+ * adapter still calculates the answer with `aggregation()` and `finishAggregation()` of `@iobroker/aggregate`;
+ * the database only sends what decides each interval instead of every row.
+ *
+ * - `min`, `max`, `minmax`: the rows that decide an interval: its first and its last row, and the earliest
+ *   row with the smallest and with the largest value. `aggregation()` reaches the same state of the interval
+ *   for these rows as for all of its rows.
+ * - `average`, `total`: one row per interval with the timestamp of its first row, the sum of its values `s`
+ *   and their number `c`. The values are added in the order of `ts`, one after the other like the loop in
+ *   `aggregation()`, so the sum is the same double.
+ *
+ * Both also return the last row before the start and the first row at or after the end, like getHistory().
+ * Each is one pass over the range without a join, so a wrong row estimate cannot make the plan explode.
+ *
+ * The intervals are the ones of `@iobroker/aggregate`: `floor((ts - start) / step)` in float8 is the same IEEE
+ * calculation as `Math.floor()` in JavaScript, and `String()` writes `step` so that PostgreSQL reads back the
+ * same double. With `intervalBorders`, `width_bucket()` finds the interval with `start <= ts < end`.
+ *
+ * Values are read as their text turned into float8, the number the driver's `parseFloat()` makes of that text:
+ * for `DOUBLE PRECISION` it is the value itself, for `REAL` (tables before #587) widening the REAL directly
+ * would give a different one. They are compared and
+ * added like the adapter does: NaN and ±Infinity are gaps like in `toNumber()` of `@iobroker/aggregate`, and
+ * with `round` they are rounded exactly like `Math.round(v * round) / round` (ties towards +Infinity; `round()`
+ * of PostgreSQL rounds them away from zero).
+ *
+ * @param _dbName name of the database (not used by PostgreSQL)
+ * @param table table of the datapoint, `ts_number`
+ * @param options the read, with `start`, `end` and `step` as `initAggregate()` set them
+ * @param options.index id of the datapoint in the database
+ * @param options.start start of the first interval
+ * @param options.end end of the last interval
+ * @param options.step length of an interval
+ * @param options.aggregate one of `DbAggregate`
+ * @param options.round `Math.round(v * round) / round` for every value, if set
+ * @param options.intervalBorders the borders of the intervals from the client, if any
+ */
+export function getAggregatedHistory(
+    _dbName: string,
+    table: string,
+    options: {
+        index: number;
+        start: number;
+        end: number;
+        step: number;
+        aggregate: DbAggregate;
+        round?: number;
+        intervalBorders?: number[];
+    },
+): string {
+    const { index, start, end } = options;
+    const range = `id=${index} AND ts >= ${start} AND ts < ${end}`;
+    const interval = options.intervalBorders
+        ? `width_bucket(ts::float8, ARRAY[${options.intervalBorders.map(b => String(b)).join(',')}]::float8[])`
+        : `floor((ts - ${start})::float8 / ${String(options.step)}::float8)`;
+    const raw = '(val::text)::float8';
+    const value = `CASE WHEN val IN ('NaN'::real, 'Infinity'::real, '-Infinity'::real) THEN NULL ELSE ${raw} END`;
+
+    // one row per stored value: timestamp, interval `b`, the value as the driver reads it `raw`, and `v` to calculate with
+    let values: string;
+    if (options.round) {
+        const round = `${String(options.round)}::float8`;
+        values =
+            `SELECT ts, b, raw, (CASE WHEN y - floor(y) >= 0.5 THEN ceil(y) ELSE floor(y) END) / ${round} AS v ` +
+            `FROM (SELECT ts, ${interval} AS b, ${raw} AS raw, ${value} * ${round} AS y FROM ${table} WHERE ${range}) r`;
+    } else {
+        values = `SELECT ts, ${interval} AS b, ${raw} AS raw, ${value} AS v FROM ${table} WHERE ${range}`;
+    }
+
+    const before = `SELECT ts, ${raw} AS val FROM ${table} WHERE id=${index} AND ts < ${start} ORDER BY ts DESC LIMIT 1`;
+    const after = `SELECT ts, ${raw} AS val FROM ${table} WHERE id=${index} AND ts >= ${end} ORDER BY ts ASC LIMIT 1`;
+
+    if (options.aggregate === 'average' || options.aggregate === 'total') {
+        return (
+            `SELECT ts, val, NULL::float8 AS s, NULL::bigint AS c FROM ((${before}) UNION ALL (${after})) borders` +
+            ` UNION ALL SELECT min(ts), NULL::float8, sum(v ORDER BY ts), count(v) FROM (${values}) x GROUP BY b` +
+            ' ORDER BY ts ASC;'
+        );
+    }
+
+    // Per interval [ts, raw] of the first and the last row, [v, ts, raw] of the earliest smallest value and
+    // [v, -ts, raw] of the earliest largest one. A float8 holds every ts exactly.
+    const decisive =
+        'SELECT min(ARRAY[ts::float8, raw]) AS f, max(ARRAY[ts::float8, raw]) AS l,' +
+        ' min(ARRAY[v, ts::float8, raw]) FILTER (WHERE v IS NOT NULL) AS mn,' +
+        ' max(ARRAY[v, -(ts::float8), raw]) FILTER (WHERE v IS NOT NULL) AS mx' +
+        ` FROM (${values}) x GROUP BY b`;
+    return (
+        'SELECT DISTINCT ts, val FROM (' +
+        'SELECT unnest(ARRAY[f[1], l[1], mn[2], -(mx[2])])::bigint AS ts, unnest(ARRAY[f[2], l[2], mn[3], mx[3]]) AS val' +
+        ` FROM (${decisive}) g) d WHERE ts IS NOT NULL` +
+        ` UNION ALL (${before}) UNION ALL (${after}) ORDER BY ts ASC;`
+    );
+}
+
+/** A row of getAggregatedHistory(): a stored value, or with `c` set the sum and the number of the values of an interval */
+export type AggregatedHistoryRow = { ts: number | string; val: number | null; s?: number | null; c?: string | null };
+
+/**
+ * The input for `aggregation()` from the rows of getAggregatedHistory(), in the order of `ts`.
+ *
+ * @param rows rows of getAggregatedHistory()
+ * @param aggregate the aggregate of the read
+ * @returns `data` for `aggregation()`, and `stored`, the entries of `data` that are stored values: they still
+ * have to be prepared like every row of a read (ts as number, rounding). The other entries carry the average
+ * or the total of their interval, calculated from values that were already rounded.
+ */
+export function toAggregationInput(
+    rows: AggregatedHistoryRow[],
+    aggregate: DbAggregate,
+): { data: { ts: number | string; val: number | null }[]; stored: { ts: number | string; val: number | null }[] } {
+    const data: { ts: number | string; val: number | null }[] = [];
+    const stored: { ts: number | string; val: number | null }[] = [];
+    for (const row of rows) {
+        if (row.c === undefined || row.c === null) {
+            const entry = { ts: row.ts, val: row.val };
+            stored.push(entry);
+            data.push(entry);
+        } else {
+            const count = parseInt(row.c, 10);
+            let val: number | null = null;
+            if (count) {
+                val = aggregate === 'average' ? row.s! / count : row.s!;
+            }
+            data.push({ ts: parseInt(row.ts as string, 10), val });
+        }
+    }
+    return { data, stored };
+}
+
 export function deleteFromTable(
     _dbName: string,
     table: TableName,
