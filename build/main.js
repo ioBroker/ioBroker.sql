@@ -255,6 +255,10 @@ class SqlAdapter extends adapter_core_1.Adapter {
     testConnectTimeout = null;
     dpOverviewTimeout = null;
     bufferChecker = null;
+    /** Writes the buffers of all datapoints every `pgWriteWindow` ms (#516) */
+    #writeWindowTimer = null;
+    /** The transaction of the last write window is still running */
+    #windowWriting = false;
     activeConnections = 0;
     poolBorrowGuard = []; // required until https://github.com/intellinote/sql-client/issues/7 is fixed
     /** Borrow/return of every connection on debug level; the texts are only built when debug is on. */
@@ -1417,6 +1421,10 @@ class SqlAdapter extends adapter_core_1.Adapter {
             clearInterval(this.bufferChecker);
             this.bufferChecker = null;
         }
+        if (this.#writeWindowTimer) {
+            clearInterval(this.#writeWindowTimer);
+            this.#writeWindowTimer = null;
+        }
         if (this.finished) {
             if (callback) {
                 if (this.finished === true) {
@@ -2438,7 +2446,13 @@ class SqlAdapter extends adapter_core_1.Adapter {
             });
             const _settings = this.sqlDPs[id].config || {};
             const maxLength = _settings.maxLength !== undefined ? _settings.maxLength : this.config.maxLength || 0;
-            if ((cb || (_settings && this.sqlDPs[id].list.length > maxLength)) && !storeInCacheOnly) {
+            const buffered = this.sqlDPs[id].list.length;
+            // With a write window, its timer writes the buffers. A datapoint is only written earlier when its
+            // buffer passes its own "max length", or fills a whole INSERT.
+            const full = this.#writeWindowOn()
+                ? (maxLength > 0 && buffered > maxLength) || buffered >= write_buffer_1.ROWS_PER_STATEMENT
+                : buffered > maxLength;
+            if ((cb || (_settings && full)) && !storeInCacheOnly) {
                 this.storeCached(id, cb);
             }
             else if (cb && storeInCacheOnly) {
@@ -2583,29 +2597,7 @@ class SqlAdapter extends adapter_core_1.Adapter {
                 count++;
                 this.#writesInFlight++;
                 this.pushValuesIntoDB(id, this.sqlDPs[id].inFlight[inFlightId], (err, unwritten) => {
-                    this.#writeFinished();
-                    if (this.sqlDPs[id]?.inFlight?.[inFlightId]) {
-                        delete this.sqlDPs[id].inFlight[inFlightId];
-                    }
-                    if (err && unwritten?.length) {
-                        const kept = this.#keepForRetry(id, unwritten);
-                        if (kept) {
-                            // the other callbacks of a merged insert (#queueInsert) get the same error
-                            // object, but not the rows: they are kept with this one
-                            this.#keptErrors.add(err);
-                            // storeState answers with this error: a caller that sends the values again
-                            // would store them twice where the table has no unique key
-                            err = new Error(`${err.message}; ${kept} values are kept and written with the next write, do not send them again`, { cause: err });
-                        }
-                    }
-                    else if (err && this.#keptErrors.has(err)) {
-                        // rows of this flush were merged into an insert whose rows are kept (see above)
-                        err = new Error(`${err.message}; the values are kept and written with the next write, do not send them again`, { cause: err });
-                    }
-                    else if (!err && this.#keptDropped) {
-                        // the database is back before the next warning was due: report the dropped rows now
-                        this.log.warn(`While the database was not reachable, ${this.#takeDroppedText()}`);
-                    }
+                    err = this.#bufferWritten(id, inFlightId, err, unwritten);
                     if (!--count && cb) {
                         cb?.(err);
                         cb = null;
@@ -2619,6 +2611,166 @@ class SqlAdapter extends adapter_core_1.Adapter {
         if (!count && cb) {
             cb();
         }
+    }
+    /**
+     * After the write of a buffer that storeCached() or the write window moved to `inFlight`: the rows leave
+     * `inFlight`, rows that could not be written are kept for the next write, and the stop learns that this
+     * write is done.
+     *
+     * @param id the datapoint
+     * @param inFlightId the key of the rows in `inFlight`
+     * @param err the error of the write
+     * @param unwritten the rows that were not written, if a retry makes sense
+     * @returns the error to report to the caller
+     */
+    #bufferWritten(id, inFlightId, err, unwritten) {
+        this.#writeFinished();
+        if (this.sqlDPs[id]?.inFlight?.[inFlightId]) {
+            delete this.sqlDPs[id].inFlight[inFlightId];
+        }
+        if (err && unwritten?.length) {
+            const kept = this.#keepForRetry(id, unwritten);
+            if (kept) {
+                // the other callbacks of a merged insert (#queueInsert) get the same error
+                // object, but not the rows: they are kept with this one
+                this.#keptErrors.add(err);
+                // storeState answers with this error: a caller that sends the values again
+                // would store them twice where the table has no unique key
+                err = new Error(`${err.message}; ${kept} values are kept and written with the next write, do not send them again`, { cause: err });
+            }
+        }
+        else if (err && this.#keptErrors.has(err)) {
+            // rows of this flush were merged into an insert whose rows are kept (see above)
+            err = new Error(`${err.message}; the values are kept and written with the next write, do not send them again`, {
+                cause: err,
+            });
+        }
+        else if (!err && this.#keptDropped) {
+            // the database is back before the next warning was due: report the dropped rows now
+            this.log.warn(`While the database was not reachable, ${this.#takeDroppedText()}`);
+        }
+        return err;
+    }
+    /** Whether values are collected for a write window instead of written at once (#516, opt-in) */
+    #writeWindowOn() {
+        return this.config.dbtype === 'postgresql' && this.config.pgWriteWindow > 0;
+    }
+    /**
+     * Write the buffers of all datapoints in one transaction, every `pgWriteWindow` ms (#516).
+     *
+     * The rows move to `inFlight` like in storeCached(), so reads still see them and the stop waits for them.
+     * If the transaction fails, it is rolled back and every datapoint is written on its own, as without the
+     * window, with the usual retry of the rows that could not be written. A datapoint with a bad row then
+     * fails alone instead of taking the others along. The transaction counts as an insert for the connection
+     * limit of the inserts; without a connection the rows are kept for the next write like every other insert.
+     */
+    #writeWindow() {
+        if (this.#windowWriting) {
+            // the transaction of the last window is still running: these rows go with the next one
+            return;
+        }
+        if (!this.multiRequests) {
+            // without parallel requests every write goes through the task queue
+            this.storeCached();
+            return;
+        }
+        const writes = [];
+        for (const id in this.sqlDPs) {
+            if (!Object.prototype.hasOwnProperty.call(this.sqlDPs, id) || !this.sqlDPs[id]?.list?.length) {
+                continue;
+            }
+            const rows = this.sqlDPs[id].list;
+            const inFlightId = `${id}_${Date.now()}_${Math.random()}`;
+            this.sqlDPs[id].inFlight ||= {};
+            this.sqlDPs[id].inFlight[inFlightId] = rows;
+            this.sqlDPs[id].list = [];
+            this.#releaseKept(id);
+            this.#writesInFlight++;
+            writes.push({ id, index: this.sqlDPs[id].index, inFlightId, rows });
+        }
+        if (!writes.length) {
+            return;
+        }
+        this.#windowWriting = true;
+        const startTime = Date.now();
+        const writeEach = () => {
+            this.#windowWriting = false;
+            for (const write of writes) {
+                // with the index taken when the rows were collected: the datapoint may be gone by now
+                this._insertValuesIntoDB(write.rows, write.index, write.id, (err, unwritten) => {
+                    this.#bufferWritten(write.id, write.inFlightId, err, unwritten);
+                });
+            }
+        };
+        let statements;
+        try {
+            statements = ['BEGIN'];
+            for (const write of writes) {
+                for (const group of (0, write_buffer_1.splitBatch)(write.rows)) {
+                    statements.push(...this.sqlFuncs.insert(this.config.dbname, write.index, group));
+                }
+            }
+            statements.push('COMMIT');
+        }
+        catch (e) {
+            this.log.debug(`The write window cannot build its transaction, every datapoint is written on its own: ${e}`);
+            writeEach();
+            return;
+        }
+        this.borrowClientFromPool((err, client) => {
+            if (err || !client) {
+                this.returnClientToPool(client);
+                this.#windowWriting = false;
+                // like _insertValuesIntoDB(): the rows are kept for the next write, a failed connect is logged once
+                const error = err || new Error('No client');
+                if (error.code !== DB_UNREACHABLE) {
+                    this.logConnectionError(error);
+                }
+                for (const write of writes) {
+                    this.#bufferWritten(write.id, write.inFlightId, error, write.rows);
+                }
+                return;
+            }
+            const run = (i) => {
+                if (i >= statements.length) {
+                    this.returnClientToPool(client);
+                    this.#windowWriting = false;
+                    if (this.#isDebug()) {
+                        let values = 0;
+                        for (const write of writes) {
+                            values += write.rows.length;
+                        }
+                        this.log.debug(`Wrote ${values} values of ${writes.length} datapoints in one transaction in ${Date.now() - startTime}ms`);
+                    }
+                    for (const write of writes) {
+                        this.checkRetention(write.id);
+                        this.#bufferWritten(write.id, write.inFlightId, null);
+                    }
+                    return;
+                }
+                this.#debugStatement(statements[i]);
+                client.execute(statements[i], execErr => {
+                    if (!execErr) {
+                        run(i + 1);
+                        return;
+                    }
+                    this.log.debug(`The transaction of the write window failed, every datapoint is written on its own: ${execErr}`);
+                    if (client.isBroken()) {
+                        // The server ended the session (e.g. FATAL 57P01), and with it the transaction: nothing
+                        // to roll back, and a statement on the dead connection might never be answered
+                        this.returnClientToPool(client);
+                        writeEach();
+                        return;
+                    }
+                    // the connection must not go back to the pool inside an aborted transaction
+                    client.execute('ROLLBACK', () => {
+                        this.returnClientToPool(client);
+                        writeEach();
+                    });
+                });
+            };
+            run(0);
+        }, Math.min(this.config.maxConnections, INSERT_CONNECTIONS));
     }
     pushValuesIntoDB(id, list, cb) {
         if (!list.length) {
@@ -4469,6 +4621,8 @@ class SqlAdapter extends adapter_core_1.Adapter {
         if (config.writeNulls === undefined) {
             config.writeNulls = true;
         }
+        // ms; 0 writes every value at once, as before. At most a minute of values waits in RAM.
+        config.pgWriteWindow = Math.min(60_000, Math.max(0, parseInt(config.pgWriteWindow, 10) || 0));
         config.pgSynchronousCommitOff = !!config.pgSynchronousCommitOff;
         config.retention = parseInt(config.retention, 10) || 0;
         if (config.retention === -1) {
@@ -4783,6 +4937,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
                     this.processStartValues();
                     // store all buffered data every 10 minutes to not lost the data
                     this.bufferChecker = setInterval(() => this.storeCached(), 10 * 60000);
+                    if (this.#writeWindowOn()) {
+                        this.#writeWindowTimer = setInterval(() => this.#writeWindow(), this.config.pgWriteWindow);
+                    }
                 });
             });
         }
