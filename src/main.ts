@@ -2073,7 +2073,15 @@ export class SqlAdapter extends Adapter {
             }
 
             if (settings.counter && this.sqlDPs[id].state) {
-                if (this.sqlDPs[id].type !== types.number) {
+                const type = this.sqlDPs[id].type;
+                // The type of a new datapoint is resolved asynchronously; a value arriving before that
+                // is no misconfiguration. Reporting "unknown" here also set counterTypeReported, so
+                // a real mismatch found later was never reported (#587).
+                const typeUnknown = type === undefined || type === null;
+                // while the type is unknown, only numbers (and null) are compared
+                const comparable =
+                    !typeUnknown || (typeof state.val !== 'string' && typeof this.sqlDPs[id].state.val !== 'string');
+                if (!typeUnknown && type !== types.number) {
                     // Without the ID this is unsearchable: the message fires for every value of
                     // the misconfigured datapoint and says nothing about which one it is. Reported
                     // once per datapoint rather than once per value, because the repetition was
@@ -2085,9 +2093,10 @@ export class SqlAdapter extends Adapter {
                         );
                     }
                 } else if (
-                    state.val === null ||
-                    this.sqlDPs[id].state.val === null ||
-                    (state.val as unknown as number) < (this.sqlDPs[id].state.val as unknown as number)
+                    comparable &&
+                    (state.val === null ||
+                        this.sqlDPs[id].state.val === null ||
+                        (state.val as unknown as number) < (this.sqlDPs[id].state.val as unknown as number))
                 ) {
                     // if the actual value is less then last seen counter, store both values
                     this.pushValueIntoDB(id, this.sqlDPs[id].state, true);
@@ -2101,6 +2110,13 @@ export class SqlAdapter extends Adapter {
             }
 
             if (timerRelog) {
+                // The relog writes the value that blockTime dropped (#273). It becomes the value to
+                // compare with: otherwise "changes only" still compares with the older value, and a
+                // change back to that one is taken as "not changed" and lost (#587).
+                if (state === this.sqlDPs[id].blocked) {
+                    this.sqlDPs[id].state = state;
+                    this.sqlDPs[id].blocked = null;
+                }
                 state = { ...state };
                 state.ts = Date.now();
                 state.from = `system.adapter.${this.namespace}`;
