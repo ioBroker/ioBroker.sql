@@ -5579,8 +5579,10 @@ export class SqlAdapter extends Adapter {
             config.writeNulls = true;
         }
 
-        // ms; 0 writes every value at once, as before. At most a minute of values waits in RAM.
-        config.pgWriteWindow = Math.min(60_000, Math.max(0, parseInt(config.pgWriteWindow as string, 10) || 0));
+        // ms; 0 writes every value at once, as before. At most a minute of values waits in RAM, and the timer
+        // runs at most 10 times a second: every run walks through all datapoints.
+        const writeWindow = parseInt(config.pgWriteWindow as string, 10) || 0;
+        config.pgWriteWindow = writeWindow > 0 ? Math.min(60_000, Math.max(100, writeWindow)) : 0;
         config.pgSynchronousCommitOff = !!config.pgSynchronousCommitOff;
 
         config.retention = parseInt(config.retention as string, 10) || 0;
