@@ -166,6 +166,16 @@ may arrive as strings from the admin UI. `normalizeAdapterConfig()` and `normali
 into the `…Typed` variants; `this.config` is declared as `SqlAdapterConfigTyped`. Read config through the
 normalized types and add new fields to both the raw and typed interfaces plus `io-package.json`'s `native`.
 
+The database login can come from the central credential storage instead of `user`/`password`:
+`credentialId` holds the ID of a `system.credentials.<name>` object (picked with the JSON-config
+`credential` component, admin >= 7.9). `src/lib/credentials.ts` reads it through
+`@iobroker/adapter-core/credentials` - the subpath, because the package root looks for js-controller,
+which the unit tests do not have. `main()` overwrites `this.config.user`/`password` with it before
+connecting (`#applyStoredLogin()`) and restarts the instance when the login is changed in the admin;
+SQLite and the docker MySQL ignore it. `testConnection()` resolves a credential only for a message from
+`system.adapter.admin.*`: the request names the host, so any script could otherwise have the stored
+password sent to a server of its own.
+
 Per-datapoint settings live in `obj.common.custom['sql.<instance>']`, are loaded on startup via the
 `system.custom` object view, and are kept live through `objectChange`. `aliasId` maps a real state ID to a
 different logging ID (`aliasMap`).

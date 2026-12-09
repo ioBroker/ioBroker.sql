@@ -44,6 +44,7 @@ import {
 } from './lib/messages';
 import { isSameValue, parseLimit } from './lib/values';
 import { isPlainPassword } from './lib/password';
+import { type DbLogin, readDbLogin, usesStoredCredential, watchDbLogin } from './lib/credentials';
 import { pickRowByName } from './lib/names';
 import { dockerTcpPorts, registerTcpPorts } from './lib/usedResources';
 import { statementToString } from './lib/statement';
@@ -1276,6 +1277,33 @@ export class SqlAdapter extends Adapter {
         if (config.dockerMysql?.enabled) {
             // The container is started by the docker plugin; only align the connection settings
             this.applyDockerMysqlConfig(config);
+        }
+
+        if (usesStoredCredential(config)) {
+            // The request names the host. From anyone but the admin, the adapter would send a stored
+            // password to any server a script chooses: a PostgreSQL server may ask for it in plain text.
+            if (!msg.from?.startsWith('system.adapter.admin.')) {
+                this.sendTo(
+                    msg.from,
+                    msg.command,
+                    { error: 'Only the admin can test a connection with a stored credential' },
+                    msg.callback,
+                );
+                return;
+            }
+            try {
+                const login = await readDbLogin(this, config.credentialId);
+                config.user = login.user;
+                config.password = login.password;
+            } catch (e) {
+                this.sendTo(
+                    msg.from,
+                    msg.command,
+                    { error: `Cannot read the login from "${config.credentialId}": ${formatError(e)}` },
+                    msg.callback,
+                );
+                return;
+            }
         }
 
         if (config.dbtype === 'postgresql') {
@@ -5972,6 +6000,38 @@ export class SqlAdapter extends Adapter {
         }
     }
 
+    /**
+     * Take user and password from the stored credential `credentialId` (Settings → Credentials in the admin)
+     * and restart when they are changed there, so that the adapter connects with the new login.
+     *
+     * If the credential cannot be read, the adapter does not connect: `user` and `password` of the
+     * configuration are not the login the user chose. The credential is watched anyway, so creating or
+     * fixing it starts the connection.
+     *
+     * @returns whether the login was read
+     */
+    async #applyStoredLogin(): Promise<boolean> {
+        const id = this.config.credentialId;
+        let login: DbLogin | null = null;
+        try {
+            login = await readDbLogin(this, id);
+            this.config.user = login.user;
+            this.config.password = login.password;
+            this.log.info(`Database login "${login.user}" from the credential "${id}"`);
+        } catch (e) {
+            this.log.error(`Cannot read the database login from the credential "${id}": ${formatError(e)}`);
+        }
+        try {
+            await watchDbLogin(this, id, login, () => {
+                this.log.info(`The database login in the credential "${id}" was changed, the instance restarts`);
+                this.restart();
+            });
+        } catch (e) {
+            this.log.warn(`Cannot watch the credential "${id}" for changes: ${formatError(e)}`);
+        }
+        return !!login;
+    }
+
     async main(): Promise<void> {
         this.setConnected(false);
 
@@ -5995,6 +6055,11 @@ export class SqlAdapter extends Adapter {
         } catch (e) {
             this.log.error(`Cannot get system config: ${e}`);
         }
+        if (usesStoredCredential(this.config) && !(await this.#applyStoredLogin())) {
+            // without the chosen login there is nothing to connect with
+            return;
+        }
+
         // The MySQL and phpMyAdmin containers are declared in docker-compose.yaml and are started by
         // the docker plugin. Align the connection settings before normalising, because normalisation
         // derives multiRequests/maxConnections/writeNulls from dbtype.
