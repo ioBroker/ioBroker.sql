@@ -47,6 +47,7 @@ Every setting has a short explanation below its field. The sections below descri
 - **Do not create database**: Activate this option if a database already created (e.g. by administrator) and the ioBroker-user does not have enough rights to create a DB.
 - **Write window (ms)**: PostgreSQL only, 0 by default. 0 writes every value at once, as before. With e.g. 500, the values of all datapoints are collected for 500 ms and written in one transaction, so 70 values per second cost 2 commits instead of 70: much less disk I/O and wear. With a window, a datapoint whose "Values kept in RAM per datapoint" is 0 also waits for the window; it is written earlier when it has more values than that setting (if above 0) or 500 values. Reads see the collected values, and a normal stop writes them; if the adapter or the host crashes, the values of up to one window are lost. If the transaction fails, every datapoint is written on its own as without the window. The window is at least 100 ms and at most 60000 ms (one minute); a smaller or larger value is raised or lowered to that.
 - **Relax PostgreSQL commit durability**: PostgreSQL only, off by default. Runs the adapter's own connections with `synchronous_commit=off`, so a commit no longer waits until the write-ahead log is flushed to disk. This strongly reduces disk I/O and wear, e.g. on SD cards and consumer SSDs. If the PostgreSQL server crashes, the values stored in the last few hundred milliseconds can be lost; unlike `fsync=off` this setting cannot corrupt the database. Other clients of the same server are not affected.
+- **Aggregate in PostgreSQL**: PostgreSQL only, off by default. A `getHistory` of one numeric datapoint with the aggregate `min`, `max`, `minmax`, `average` or `total` lets the database do the heavy part: per interval it sends only the first, the last, the smallest and the largest value, or the sum and the number of the values. The adapter calculates the answer from these as before, so the result is the same; a chart over a long range no longer moves every stored value to the adapter. The other aggregates are calculated by the adapter as before.
 
 ## Default Settings
 - **Debounce Time** - Protection against unstable values to make sure that only stable values are logged when the value did not change in the defined amount of Milliseconds. ATTENTION: If values change more often than this setting effectively, no value will be logged (because any value is unstable)
@@ -711,7 +712,11 @@ cd src-admin && npm start   # development server on http://localhost:4173
 
 ## Changelog
 ### **WORK IN PROGRESS**
+* (@DutchmanNL) PostgreSQL: new opt-in setting "Aggregate in PostgreSQL". A `getHistory` of one numeric datapoint with `min`, `max`, `minmax`, `average` or `total` gets per interval only the values that decide it, or their sum and number, from the database instead of every stored value. The answer stays the same (#516)
 * (@DutchmanNL) PostgreSQL: new opt-in setting "Write window (ms)" collects the values of all datapoints for that time and writes them in one transaction instead of one per value, which strongly reduces commits and disk I/O. 0 (the default) keeps the current behaviour (#516)
+
+### 4.8.4 (2026-12-08)
+* (@Schimi1983) With *log changes only*, a relog interval and a block time, a change back to the previous value after a relog is no longer lost; a counter no longer reports a wrong type while the type of a new datapoint is not known yet (#587)
 
 ### 4.8.3 (2026-12-06)
 * (@GermanBluefox) Updated packages: the database drivers `mssql` 12.8 and `mysql2` 3.26, `@iobroker/plugin-docker` 1.4, and the libraries of the data browser in the settings
@@ -730,10 +735,6 @@ cd src-admin && npm start   # development server on http://localhost:4173
 * (@DutchmanNL) PostgreSQL: an aggregated `getHistory` of one datapoint reads the rows in batches of 2000 (pg-cursor) and aggregates them batch by batch, instead of holding the whole range in memory first. The answer stays the same; without pg-cursor, with pg-native, and for `integralTotal` the values are read as before (#516)
 * (@Schimi1983) MS SQL: new tables store names and string values as Unicode (`nvarchar`, `N'...'`), so Cyrillic letters or emojis no longer become `?`, and the names compare case-sensitively. The database name is put in brackets, so a name like `io-broker` works. Existing tables are not changed; the README explains how to convert them (#588)
 * (@Schimi1983) Faster start with many datapoints: the first value of each datapoint no longer waits 50 ms in the type lookup, and debug texts with the value are only built when debug logging is on (#587)
-
-### 4.7.0 (2026-11-23)
-* (@GermanBluefox) Fixed: getHistory checks the range of `percentile` (0-100) and `quantile` (0-1) only for these aggregates (misplaced parentheses in the check)
-* (@GermanBluefox) Added the standard commands of the shared catalog: history.aggregate (one number for a period: min, max, avg, sum, count, delta, first, last, integral, duration) and history.lastChange; getHistory is marked as history.getHistory
 
 [Older changelogs can be found there](CHANGELOG_OLD.md)
 

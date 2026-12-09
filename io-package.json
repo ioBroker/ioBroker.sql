@@ -27,8 +27,21 @@
       "uk": "Запис історії станів у базу даних SQL",
       "zh-cn": "将状态记录到SQL DB"
     },
-    "version": "4.8.3",
+    "version": "4.8.4",
     "news": {
+      "4.8.4": {
+        "en": "With *log changes only*, a relog interval and a block time, a change back to the previous value after a relog is no longer lost; a counter no longer reports a wrong type while the type of a new datapoint is not known yet (#587)",
+        "de": "Mit *Nur Änderungen aufzeichnen*, einem Relog-Intervall und einer Blockzeit geht die Rückkehr zum vorherigen Wert nach einem Relog nicht mehr verloren; ein Zähler meldet keinen falschen Typ mehr, solange der Typ eines neuen Datenpunkts noch nicht bekannt ist (#587)",
+        "ru": "При использовании *только изменений в журнале*, интервалов между повторными журналами и времени блока возврат к предыдущему значению после повторного журнала больше не теряется; счетчик больше не сообщает о неправильном типе, а тип новой точки данных пока неизвестен (#587)",
+        "pt": "Com *log changes*, um intervalo de relog e um tempo de bloqueio, o valor anterior não é mais perdido; um contador não relata mais um tipo errado e o tipo de um novo ponto de dados ainda não é conhecido (#587)",
+        "nl": "Met *alleen wijzigingen logboek*, een interval voor herregistratie en een bloktijd gaat een wijziging terug naar de vorige waarde na een herregistratie niet langer verloren; een teller meldt niet langer een verkeerd type terwijl het type van een nieuw datapunt nog niet bekend is (#587)",
+        "fr": "Avec *log des modifications seulement*, un intervalle de relog et un temps de blocage, le retour à la valeur précédente après un relog n'est plus perdu ; un compteur ne signale plus de mauvais type alors que le type du nouveau point de données n'est pas encore connu (#587)",
+        "it": "Con *solo modifiche al log*, intervallo di relog e tempo di blocco, il ritorno al valore precedente dopo un relog non va più perso; un contatore non riporta più un tipo errato e il tipo di nuovo datapoint non è ancora noto (#587)",
+        "es": "Con *solo cambios de registro*, un intervalo de registro y un tiempo de bloqueo, ya no se pierde el cambio al valor anterior tras un registro; un contador ya no indica un tipo incorrecto y aún no se conoce el tipo de un nuevo punto de datos (#587)",
+        "pl": "W przypadku *zmian tylko dziennika*, przedziału relogu i czasu blokowania zmiana z powrotem do poprzedniej wartości po relogu nie jest już utracona; licznik nie zgłasza już niewłaściwego typu, podczas gdy typ nowego punktu danych nie jest jeszcze znany (#587)",
+        "uk": "За допомогою *log changes only*, інтервалу перелогу та часу блокування, зміна попереднього значення після перелогу більше не втрачається; лічильник більше не повідомляє про неправильний тип, а тип нового пункту даних ще не відомий (#587)",
+        "zh-cn": "使用*仅记录更改*、重新记录间隔和封禁时间，重新记录后更改回先前值的操作将不再丢失；计数器不再报告错误的类型，而新数据点的类型尚不清楚 (#587)"
+      },
       "4.8.3": {
         "en": "Updated packages: the database drivers `mssql` 12.8 and `mysql2` 3.26, `@iobroker/plugin-docker` 1.4, and the libraries of the data browser in the settings\nPostgreSQL and MS SQL: new tables store numbers with about 15 digits instead of 7 (`DOUBLE PRECISION` / `FLOAT` instead of `REAL`), so meter readings are no longer rounded; the README explains how to convert existing tables (#587)",
         "de": "Aktualisierte Pakete: die Datenbanktreiber `mssql` 12.8 und `mysql2` 3.26, `@iobroker/plugin-docker` 1.4 und die Bibliotheken des Datenbrowsers in den Einstellungen\nPostgreSQL und MS SQL: neue Tabellen speichern Zahlen mit etwa 15 statt 7 Stellen (`DOUBLE PRECISION`/`FLOAT` statt `REAL`), Zählerstände werden also nicht mehr gerundet; die README erklärt, wie bestehende Tabellen umgestellt werden (#587)",
@@ -106,19 +119,6 @@
         "pl": "Dodano komunikat „help”: opis wszystkich wiadomości dla agentów AI (np. pi-agent) oraz `common.supportedMessages.Help`",
         "uk": "Додано повідомлення «help»: опис всіх повідомлень для агентів AI (наприклад, pi-агент) та `common.supportedMessages.help`",
         "zh-cn": "添加了 “帮助” 消息：对 AI 代理（例如 pi-agent）的所有消息的描述，以及 “common.supportedMessages.Help”"
-      },
-      "4.5.1": {
-        "en": "\"Clean up\" no longer deletes the history of datapoints that are logged under an alias name, and stops with an error instead of deleting everything when the object database cannot be read (#587)\nMySQL/MariaDB: new tables use `utf8mb4`, so values, IDs and sources with emojis are stored instead of failing, and the names compare case-sensitively (`utf8mb4_bin`), also in a database created by a hoster. Existing tables are not changed; the README explains how to convert them (#588)",
-        "de": "„Clean up“ löscht nicht mehr den Verlauf von Datenpunkten mit Aliasnamen und stoppt mit einem Fehler, wenn die Objektdatenbank nicht gelesen werden kann (#587)\nMySQL/MariaDB: Neue Tabellen verwenden `utf8mb4`. Werte, IDs und Quellen mit Emojis werden gespeichert, ohne Fehler, und die Namen unterscheiden Groß- und Kleinschreibung (`utf8mb4_bin`), auch in einer Hoster-Datenbank. Bestehende Tabellen werden nicht geändert. Wie man sie umwandelt (#588)",
-        "ru": "«Очистка» больше не удаляет историю точек данных, зарегистрированных под псевдонимом, и останавливается с ошибкой, а не удаляет все данные, когда базу данных объектов невозможно прочитать (#587)\nMySQL/MariaDB: в новых таблицах используется `utf8mb4`, поэтому значения, идентификаторы и исходники со смайликами сохраняются, а не содержат ошибок, а имена сравниваются с учетом регистра символов (`utf8mb4_bin`), в том числе в базе данных, созданной хостером. Существующие таблицы не изменены; README объясняет, как их преобразовать (#588)",
-        "pt": "“Limpar” não exclui mais o histórico de pontos de dados registrados com um alias e para com um erro em vez de excluir tudo quando o banco de dados não pode ser lido (#587)\nMySQL/MariaDB: novas tabelas usam `utf8mb4`, então valores, IDs e fontes com emojis são armazenados em vez de falhar, e os nomes são comparados (`utf8mb4_bin`), também em um banco de dados criado por um host. As tabelas não mudam; o README explica como convertê-las (#588)",
-        "nl": "„Opschonen” verwijdert niet langer de geschiedenis van datapunten die onder een aliasnaam zijn geregistreerd, en stopt met een foutmelding in plaats van alles te verwijderen wanneer de objectdatabase niet kan worden gelezen (#587)\nMySQL/MariaDB: nieuwe tabellen gebruiken `utf8mb4`, zodat waarden, ID's en bronnen met emoji's worden opgeslagen in plaats van te falen, en de namen worden hoofdlettergevoelig vergeleken (`utf8mb4_bin`), ook in een database die is aangemaakt door een hoster. Bestaande tabellen worden niet gewijzigd; de README legt uit hoe u ze converteert (#588)",
-        "fr": "« Clean up » ne supprime plus l'historique des points de données enregistrés sous un alias et s'arrête en cas d'erreur au lieu de tout supprimer lorsque la base de données d'objets est illisible (#587)\nMySQL/MariaDB : les nouvelles tables utilisent « utf8mb4 ». Les valeurs, les ID et les sources contenant des emojis sont stockés au lieu d'échouer. Les noms sont comparés majuscules/minuscules (utf8mb4_bin), également dans une base de données créée par un hébergeur. Les tables existantes restent inchangées ; le README explique comment les convertir (#588)",
-        "it": "«Clean up» non elimina più la cronologia dei datapoint registrati con un alias e si interrompe con un errore invece di eliminare tutto quando il database degli oggetti non è leggibile (#587)\nMySQL/MariaDB: le nuove tabelle usano `utf8mb4`, quindi valori, ID e fonti con emoji vengono salvati invece di fallire, e i nomi vengono confrontati con maiuscole e minuscole, sempre in un database creato da un hoster. Le tabelle esistenti non cambiano; il README spiega come convertirle (#588)",
-        "es": "«Limpiar» ya no borra el historial de los puntos de datos registrados con un alias y se detiene con un error en lugar de eliminarlo todo cuando no se puede leer la base de datos de objetos (#587)\nMySQL/MariaDB: las nuevas tablas usan utf8mb4, por lo que los valores, ID y fuentes con emojis se almacenan en lugar de fallar y los nombres se comparan entre mayúsculas y minúsculas (utf8mb4_bin), también en una base de datos creada por un hoster. Las tablas existentes no cambian; el README explica cómo convertirlas (#588)",
-        "pl": "„Czyszczenie” nie usuwa już historii punktów danych zapisanych pod nazwą aliasu i zatrzymuje się z błędem zamiast usuwania wszystkiego, gdy baza danych obiektów nie może być odczytana (#587)\nMySQL/MariaDB: nowe tabele używają `utf8mb4`, więc wartości, identyfikatory i źródła z emotikonami są przechowywane zamiast niepowodzenia, a nazwy porównują się z uwzględnieniem wielkości liter (`utf8mb4_bin`), również w bazie danych utworzonej przez hosta. Istniejące tabele nie są zmieniane; README wyjaśnia, jak je przekonwertować (#588)",
-        "uk": "«Очищення» більше не видаляє історію точок даних, які реєструються під псевдонімом, і зупиняється з помилкою замість видалення всього, коли об'єктну базу даних неможливо прочитати (#587)\nMySQL/MariaDB: нові таблиці використовують `utf8mb4`, тому значення, ідентифікатори та джерела з емоджи зберігаються замість того, щоб відмовлятися, а імена порівнюються залежно від регістру (`utf8mb4_bin`), також у базі даних, створеній хостером. Існуючі таблиці не змінюються; README пояснює, як їх перетворити (#588)",
-        "zh-cn": "“清理” 不再删除以别名记录的数据点的历史记录，并且在无法读取对象数据库时以错误停止而不是删除所有内容 (#587)\nMySQL/MariaDB：新表使用 `utf8mb4`，因此值、ID和带有表情符号的源代码不会失效，并且名称区分大小写（`utf8mb4_bin`）进行比较，也是在主机创建的数据库中。现有表未更改；自述文件解释了如何转换它们 (#588)"
       }
     },
     "mode": "daemon",
@@ -270,6 +270,7 @@
     "doNotCreateDatabase": false,
     "pgWriteWindow": 0,
     "pgSynchronousCommitOff": false,
+    "pgAggregateInDatabase": false,
     "maxLength": 0,
     "blockTime": 0,
     "debounceTime": 0,

@@ -95,6 +95,7 @@ export interface SqlAdapterConfigTyped {
     doNotCreateDatabase: boolean;
     pgWriteWindow: number;
     pgSynchronousCommitOff: boolean;
+    pgAggregateInDatabase: boolean;
     maxLength: number;
     blockTime: number;
     debounceTime: number;
@@ -143,6 +144,7 @@ export interface SqlAdapterConfig extends SqlAdapterConfigTyped {
     doNotCreateDatabase: boolean;
     pgWriteWindow: number | string;
     pgSynchronousCommitOff: boolean;
+    pgAggregateInDatabase: boolean;
     maxLength: number | string;
     blockTime: number | string;
     debounceTime: number | string;

@@ -118,6 +118,7 @@ const SQLFuncs = {
         getFromInsert: PostgreSQL.getFromInsert,
         getCounterDiff: PostgreSQL.getCounterDiff,
         getHistory: PostgreSQL.getHistory,
+        getAggregatedHistory: PostgreSQL.getAggregatedHistory,
         deleteFromTable: PostgreSQL.deleteFromTable,
         update: PostgreSQL.update,
         getRawEntries: PostgreSQL.getRawEntries,
@@ -231,6 +232,8 @@ const REPEATED_ERROR_INTERVAL = 3_600_000;
 const STREAM_BATCH_SIZE = 2000;
 /** How long `aggregate` and `lastChange` wait for the answer of the own `getHistory` */
 const STANDARD_TIMEOUT = 120_000;
+/** Aggregates that PostgreSQL prepares when "pgAggregateInDatabase" is set */
+const DB_AGGREGATES = ['min', 'max', 'minmax', 'average', 'total'];
 function sortByTs(a, b) {
     const aTs = a.ts;
     const bTs = b.ts;
@@ -1759,7 +1762,14 @@ class SqlAdapter extends adapter_core_1.Adapter {
                 }
             }
             if (settings.counter && this.sqlDPs[id].state) {
-                if (this.sqlDPs[id].type !== types.number) {
+                const type = this.sqlDPs[id].type;
+                // The type of a new datapoint is resolved asynchronously; a value arriving before that
+                // is no misconfiguration. Reporting "unknown" here also set counterTypeReported, so
+                // a real mismatch found later was never reported (#587).
+                const typeUnknown = type === undefined || type === null;
+                // while the type is unknown, only numbers (and null) are compared
+                const comparable = !typeUnknown || (typeof state.val !== 'string' && typeof this.sqlDPs[id].state.val !== 'string');
+                if (!typeUnknown && type !== types.number) {
                     // Without the ID this is unsearchable: the message fires for every value of
                     // the misconfigured datapoint and says nothing about which one it is. Reported
                     // once per datapoint rather than once per value, because the repetition was
@@ -1769,9 +1779,10 @@ class SqlAdapter extends adapter_core_1.Adapter {
                         this.log.error((0, errors_1.counterTypeMismatch)(id, storageTypes[this.sqlDPs[id].type] ?? this.sqlDPs[id].type));
                     }
                 }
-                else if (state.val === null ||
-                    this.sqlDPs[id].state.val === null ||
-                    state.val < this.sqlDPs[id].state.val) {
+                else if (comparable &&
+                    (state.val === null ||
+                        this.sqlDPs[id].state.val === null ||
+                        state.val < this.sqlDPs[id].state.val)) {
                     // if the actual value is less then last seen counter, store both values
                     this.pushValueIntoDB(id, this.sqlDPs[id].state, true);
                     this.pushValueIntoDB(id, state, true);
@@ -1782,6 +1793,13 @@ class SqlAdapter extends adapter_core_1.Adapter {
                 this.sqlDPs[id].relogTimeout = null;
             }
             if (timerRelog) {
+                // The relog writes the value that blockTime dropped (#273). It becomes the value to
+                // compare with: otherwise "changes only" still compares with the older value, and a
+                // change back to that one is taken as "not changed" and lost (#587).
+                if (state === this.sqlDPs[id].blocked) {
+                    this.sqlDPs[id].state = state;
+                    this.sqlDPs[id].blocked = null;
+                }
                 state = { ...state };
                 state.ts = Date.now();
                 state.from = `system.adapter.${this.namespace}`;
@@ -3340,6 +3358,127 @@ class SqlAdapter extends adapter_core_1.Adapter {
             });
         });
     }
+    /**
+     * Whether PostgreSQL prepares an aggregated read of one numeric datapoint (#516, opt-in). The other
+     * aggregates need every value of an interval (`count` its number of rows) and stay with the adapter.
+     *
+     * @param options options of the read
+     * @param type storage type of the datapoint
+     * @param cachedValues number of values of this datapoint in the RAM cache
+     * @param includesInFlightData whether values are being written right now
+     */
+    #canAggregateInDatabase(options, type, cachedValues, includesInFlightData) {
+        return (this.config.dbtype === 'postgresql' &&
+            this.config.pgAggregateInDatabase &&
+            // without parallel requests every read goes through the task queue
+            this.multiRequests &&
+            !!this.sqlFuncs?.getAggregatedHistory &&
+            // 0 === number
+            type === 0 &&
+            options.index !== null &&
+            !!options.start &&
+            !!options.end &&
+            !cachedValues &&
+            !includesInFlightData &&
+            DB_AGGREGATES.includes(options.aggregate));
+    }
+    /**
+     * Aggregated read of one numeric datapoint, prepared by PostgreSQL (#516): the database sends a few rows
+     * per interval instead of all of them (see getAggregatedHistory() in lib/postgresql.ts), and
+     * `aggregation()` and `finishAggregation()` calculate the answer from them as for every other read.
+     * If the database cannot answer, the read goes the usual way.
+     *
+     * @param table table of the datapoint
+     * @param options options of the read
+     * @param msg the request
+     * @param startTime when the request arrived
+     * @param debugLog whether to log the aggregation steps
+     * @param logId prefix of the debug log
+     * @param readInAdapter the usual read, used when the database cannot answer
+     */
+    #getAggregatedDataInDatabase(table, options, msg, startTime, debugLog, logId, readInAdapter) {
+        // like sendResponse(): the step of the request, before initAggregate() calculates one
+        const responseStep = options.step || 0;
+        const log = debugLog ? (text) => this.log.debug(`${logId}: ${text}`) : undefined;
+        let aggOptions;
+        let query;
+        try {
+            // On a copy: if the database cannot answer, the usual read starts from the untouched options
+            aggOptions = (0, aggregate_1.initAggregate)({ ...options }, options.id, undefined, log);
+            query = this.sqlFuncs.getAggregatedHistory(this.config.dbname, table, {
+                index: options.index,
+                start: aggOptions.start,
+                end: aggOptions.end,
+                step: aggOptions.step,
+                aggregate: aggOptions.aggregate,
+                round: options.round,
+                intervalBorders: aggOptions.timeIntervals ? aggOptions.intervalBorders : undefined,
+            });
+        }
+        catch {
+            // the usual read answers the same request with its own error
+            readInAdapter();
+            return;
+        }
+        this.#debugStatement(query);
+        this.borrowClientFromPool((err, client) => {
+            if (err || !client) {
+                this.returnClientToPool(client);
+                readInAdapter();
+                return;
+            }
+            client.execute(query, (execErr, rows) => {
+                this.returnClientToPool(client);
+                if (execErr || !rows) {
+                    // a lost connection is reported by the usual read, which meets it too
+                    if (!(0, errors_1.isConnectionError)(execErr)) {
+                        this.#warnDbAggregate(logId, execErr || new Error('No rows'));
+                    }
+                    readInAdapter();
+                    return;
+                }
+                if (!rows.length) {
+                    // the same "No Data" answer as for an empty buffered read
+                    (0, aggregate_1.sendResponse)(this, msg, options.id, options, [], startTime);
+                    return;
+                }
+                try {
+                    const { data, stored } = PostgreSQL.toAggregationInput(rows, aggOptions.aggregate);
+                    // stored values are prepared like the rows of every other read
+                    this.#normalizeRows(stored, options);
+                    (0, aggregate_1.aggregation)(aggOptions, data);
+                    (0, aggregate_1.finishAggregation)(aggOptions);
+                    const result = aggOptions.result;
+                    this.log.debug(`Send after aggregation (in the database): ${result.length} of: ${rows.length} rows in: ${Date.now() - startTime}ms`);
+                    this.sendTo(msg.from, msg.command, { result, step: responseStep, sessionId: options.sessionId }, msg.callback);
+                }
+                catch (e) {
+                    this.#warnDbAggregate(logId, e);
+                    readInAdapter();
+                }
+            });
+        });
+    }
+    /** The last warning that PostgreSQL could not aggregate, see #warnDbAggregate() */
+    #dbAggregateWarning = null;
+    /**
+     * Warn that PostgreSQL could not aggregate a read, without flooding the log: an error that comes back for
+     * every read (e.g. an old PostgreSQL version) is warned once and then once an hour, like
+     * logConnectionError(); repetitions in between go to debug.
+     *
+     * @param logId prefix of the log line
+     * @param err why the database could not aggregate
+     */
+    #warnDbAggregate(logId, err) {
+        const text = `PostgreSQL could not aggregate, the adapter does: ${(0, errors_1.formatError)(err)}`;
+        const now = Date.now();
+        if (this.#dbAggregateWarning?.text === text && now - this.#dbAggregateWarning.ts < REPEATED_ERROR_INTERVAL) {
+            this.log.debug(`${logId}: ${text}`);
+            return;
+        }
+        this.#dbAggregateWarning = { text, ts: now };
+        this.log.warn(`${logId}: ${text}`);
+    }
     getDataFromDB(table, options, callback) {
         const query = this.sqlFuncs.getHistory(this.config.dbname, table, options);
         this.#debugStatement(query);
@@ -3668,11 +3807,19 @@ class SqlAdapter extends adapter_core_1.Adapter {
                             }
                         });
                     };
-                    if (this.#canStream(options, cacheData.length, includesInFlightData)) {
-                        this.#getAggregatedDataStreamed(dbNames[type], options, msg, startTime, debugLog, logId, readBuffered);
+                    const readInAdapter = () => {
+                        if (this.#canStream(options, cacheData.length, includesInFlightData)) {
+                            this.#getAggregatedDataStreamed(dbNames[type], options, msg, startTime, debugLog, logId, readBuffered);
+                        }
+                        else {
+                            readBuffered();
+                        }
+                    };
+                    if (this.#canAggregateInDatabase(options, type, cacheData.length, includesInFlightData)) {
+                        this.#getAggregatedDataInDatabase(dbNames[type], options, msg, startTime, debugLog, logId, readInAdapter);
                     }
                     else {
-                        readBuffered();
+                        readInAdapter();
                     }
                 }
             });
@@ -4626,6 +4773,7 @@ class SqlAdapter extends adapter_core_1.Adapter {
         const writeWindow = parseInt(config.pgWriteWindow, 10) || 0;
         config.pgWriteWindow = writeWindow > 0 ? Math.min(60_000, Math.max(100, writeWindow)) : 0;
         config.pgSynchronousCommitOff = !!config.pgSynchronousCommitOff;
+        config.pgAggregateInDatabase = !!config.pgAggregateInDatabase;
         config.retention = parseInt(config.retention, 10) || 0;
         if (config.retention === -1) {
             // Custom timeframe
