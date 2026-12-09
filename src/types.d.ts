@@ -81,6 +81,8 @@ export interface SqlAdapterConfigTyped {
     port: number;
     user: string;
     password: string;
+    /** ID of a stored credential (`system.credentials.<name>`) with user and password; empty: `user`/`password` */
+    credentialId: string;
     dbtype: DbType;
     fileName: string;
     requestInterval: number;
@@ -130,6 +132,8 @@ export interface SqlAdapterConfig extends SqlAdapterConfigTyped {
     port: number | string;
     user: string;
     password: string;
+    /** ID of a stored credential (`system.credentials.<name>`) with user and password; empty: `user`/`password` */
+    credentialId: string;
     dbtype: DbType;
     fileName: string;
     requestInterval: number | string;

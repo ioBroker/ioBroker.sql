@@ -48,6 +48,7 @@ const connection_options_1 = require("./lib/connection-options");
 const messages_1 = require("./lib/messages");
 const values_1 = require("./lib/values");
 const password_1 = require("./lib/password");
+const credentials_1 = require("./lib/credentials");
 const names_1 = require("./lib/names");
 const usedResources_1 = require("./lib/usedResources");
 const statement_1 = require("./lib/statement");
@@ -1017,6 +1018,23 @@ class SqlAdapter extends adapter_core_1.Adapter {
         if (config.dockerMysql?.enabled) {
             // The container is started by the docker plugin; only align the connection settings
             this.applyDockerMysqlConfig(config);
+        }
+        if ((0, credentials_1.usesStoredCredential)(config)) {
+            // The request names the host. From anyone but the admin, the adapter would send a stored
+            // password to any server a script chooses: a PostgreSQL server may ask for it in plain text.
+            if (!msg.from?.startsWith('system.adapter.admin.')) {
+                this.sendTo(msg.from, msg.command, { error: 'Only the admin can test a connection with a stored credential' }, msg.callback);
+                return;
+            }
+            try {
+                const login = await (0, credentials_1.readDbLogin)(this, config.credentialId);
+                config.user = login.user;
+                config.password = login.password;
+            }
+            catch (e) {
+                this.sendTo(msg.from, msg.command, { error: `Cannot read the login from "${config.credentialId}": ${(0, errors_1.formatError)(e)}` }, msg.callback);
+                return;
+            }
         }
         if (config.dbtype === 'postgresql') {
             postgreSQLOptions = {
@@ -4955,6 +4973,39 @@ class SqlAdapter extends adapter_core_1.Adapter {
             return false;
         }
     }
+    /**
+     * Take user and password from the stored credential `credentialId` (Settings → Credentials in the admin)
+     * and restart when they are changed there, so that the adapter connects with the new login.
+     *
+     * If the credential cannot be read, the adapter does not connect: `user` and `password` of the
+     * configuration are not the login the user chose. The credential is watched anyway, so creating or
+     * fixing it starts the connection.
+     *
+     * @returns whether the login was read
+     */
+    async #applyStoredLogin() {
+        const id = this.config.credentialId;
+        let login = null;
+        try {
+            login = await (0, credentials_1.readDbLogin)(this, id);
+            this.config.user = login.user;
+            this.config.password = login.password;
+            this.log.info(`Database login "${login.user}" from the credential "${id}"`);
+        }
+        catch (e) {
+            this.log.error(`Cannot read the database login from the credential "${id}": ${(0, errors_1.formatError)(e)}`);
+        }
+        try {
+            await (0, credentials_1.watchDbLogin)(this, id, login, () => {
+                this.log.info(`The database login in the credential "${id}" was changed, the instance restarts`);
+                this.restart();
+            });
+        }
+        catch (e) {
+            this.log.warn(`Cannot watch the credential "${id}" for changes: ${(0, errors_1.formatError)(e)}`);
+        }
+        return !!login;
+    }
     async main() {
         this.setConnected(false);
         if (await this.migratePassword()) {
@@ -4976,6 +5027,10 @@ class SqlAdapter extends adapter_core_1.Adapter {
         }
         catch (e) {
             this.log.error(`Cannot get system config: ${e}`);
+        }
+        if ((0, credentials_1.usesStoredCredential)(this.config) && !(await this.#applyStoredLogin())) {
+            // without the chosen login there is nothing to connect with
+            return;
         }
         // The MySQL and phpMyAdmin containers are declared in docker-compose.yaml and are started by
         // the docker plugin. Align the connection settings before normalising, because normalisation

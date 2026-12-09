@@ -256,6 +256,7 @@
     "port": 0,
     "user": "",
     "password": "",
+    "credentialId": "",
     "dbtype": "sqlite",
     "fileName": "sqlite.db",
     "requestInterval": 0,
