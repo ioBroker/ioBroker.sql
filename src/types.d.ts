@@ -93,6 +93,7 @@ export interface SqlAdapterConfigTyped {
     changesMinDelta: number;
     writeNulls: boolean;
     doNotCreateDatabase: boolean;
+    pgWriteWindow: number;
     pgSynchronousCommitOff: boolean;
     pgAggregateInDatabase: boolean;
     maxLength: number;
@@ -141,6 +142,7 @@ export interface SqlAdapterConfig extends SqlAdapterConfigTyped {
     changesMinDelta: number | string;
     writeNulls: boolean;
     doNotCreateDatabase: boolean;
+    pgWriteWindow: number | string;
     pgSynchronousCommitOff: boolean;
     pgAggregateInDatabase: boolean;
     maxLength: number | string;
