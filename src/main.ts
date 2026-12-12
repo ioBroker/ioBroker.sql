@@ -363,6 +363,8 @@ type SQLPointConfig = {
     /** last value dropped by blockTime, used by reLogHelper so it does not repeat a stale value */
     blocked: IobDataEntryEx | undefined | null;
     ts: number | null;
+    /** first timestamp of the current run of values within the same millisecond, see pushValueIntoDB */
+    tsRunStart?: number;
     lastCheck: number;
     lastLogTime: number;
     list: { state: IobDataEntryEx; from: number; table: TableName }[];
@@ -2937,13 +2939,19 @@ export class SqlAdapter extends Adapter {
 
             const type = this.sqlDPs[id].type;
 
-            // increase timestamp if last is the same
-            if (!isCounter && this.sqlDPs[id].ts && state.ts === this.sqlDPs[id].ts) {
-                state.ts++;
+            // (id, ts) is the primary key: values with the same timestamp would be dropped by the
+            // conflict guard of the INSERT. A run of values within the same millisecond is moved to
+            // last + 1, last + 2, … A late value older than the start of the run keeps its timestamp.
+            const dp = this.sqlDPs[id];
+            if (isCounter) {
+                dp.ts = state.ts;
+            } else if (!dp.ts || state.ts > dp.ts) {
+                dp.ts = state.ts;
+                dp.tsRunStart = state.ts;
+            } else if (state.ts >= (dp.tsRunStart ?? dp.ts)) {
+                state.ts = dp.ts + 1;
+                dp.ts = state.ts;
             }
-
-            // remember last timestamp
-            this.sqlDPs[id].ts = state.ts;
 
             // if it was not deleted in this time
             this.sqlDPs[id].list ||= [];

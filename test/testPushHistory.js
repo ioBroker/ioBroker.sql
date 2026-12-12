@@ -116,3 +116,97 @@ describe('Test pushHistory: counter while the type is still unknown (#587)', fun
         assert.match(errors[0], /"test\.0\.power" is stored as "String"/);
     });
 });
+
+// pushValueIntoDB(): values of one datapoint with the same timestamp. (id, ts) is the primary key and the
+// INSERT ignores a conflict (#304), so a value whose timestamp is not moved is silently dropped.
+const TS0 = 1_700_000_000_000;
+
+function setupWrite() {
+    const adapter = createAdapter();
+    adapter.config = { maxLength: 1000 };
+    adapter.from = {};
+    // the type and the index are known: continue synchronously
+    adapter.prepareTaskCheckTypeAndDbId = (_id, _state, _isCounter, cb) => cb();
+    adapter.storeCached = () => {};
+    adapter.sqlDPs = { [ID]: { config: {}, type: 0, index: 1, realId: ID, ts: null, list: [], inFlight: {} } };
+    return adapter;
+}
+
+function push(adapter, ts, val, isCounter = false) {
+    adapter.pushValueIntoDB(ID, { val, ts, ack: true, q: 0 }, isCounter, true);
+}
+
+function stored(adapter) {
+    return adapter.sqlDPs[ID].list.map(row => [row.state.ts - TS0, row.state.val]);
+}
+
+function assertUniqueTs(adapter) {
+    const ts = adapter.sqlDPs[ID].list.filter(row => row.table !== 'ts_counter').map(row => row.state.ts);
+    assert.strictEqual(new Set(ts).size, ts.length, `duplicate timestamps: ${ts.map(t => t - TS0)}`);
+}
+
+describe('Test pushValueIntoDB: values within the same millisecond', function () {
+    it('two values in the same millisecond: the second one is moved by 1 ms', function () {
+        const adapter = setupWrite();
+        push(adapter, TS0, 1);
+        push(adapter, TS0, 2);
+        assert.deepStrictEqual(stored(adapter), [
+            [0, 1],
+            [1, 2],
+        ]);
+    });
+
+    it('three and more values in the same millisecond: every value gets its own timestamp', function () {
+        const adapter = setupWrite();
+        for (let v = 1; v <= 5; v++) {
+            push(adapter, TS0, v);
+        }
+        // on master: 0, 1, 0, 1, 0 - three of the five values collide and are dropped by the database
+        assert.deepStrictEqual(stored(adapter), [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+            [3, 4],
+            [4, 5],
+        ]);
+    });
+
+    it('a value that lands on a moved timestamp is moved behind it', function () {
+        const adapter = setupWrite();
+        push(adapter, TS0, 1);
+        push(adapter, TS0, 2); // → +1
+        push(adapter, TS0 + 1, 3); // its own ms is taken by value 2
+        push(adapter, TS0 + 5, 4);
+        assert.deepStrictEqual(stored(adapter), [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+            [5, 4],
+        ]);
+    });
+
+    it('a late value older than the current run keeps its timestamp', function () {
+        const adapter = setupWrite();
+        push(adapter, TS0 + 100, 1);
+        push(adapter, TS0 + 100, 2); // → +101
+        push(adapter, TS0 + 40, 3); // late: older than the run, stays at +40
+        push(adapter, TS0 + 100, 4); // still the run of +100 → +102
+        assert.deepStrictEqual(stored(adapter), [
+            [100, 1],
+            [101, 2],
+            [40, 3],
+            [102, 4],
+        ]);
+        assertUniqueTs(adapter);
+    });
+
+    it('counter markers keep their timestamp', function () {
+        const adapter = setupWrite();
+        push(adapter, TS0, 10, true);
+        push(adapter, TS0, 0, true);
+        assert.deepStrictEqual(stored(adapter), [
+            [0, 10],
+            [0, 0],
+        ]);
+    });
+});
