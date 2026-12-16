@@ -66,6 +66,7 @@ import type SQLClient from './lib/sql-client';
 import type { IobDataEntry } from './lib/types';
 import { counterTypeMismatch, formatError, isConnectionError } from './lib/errors';
 import { COMMANDS, HELP } from './lib/help';
+import { healthFindings, type HealthInput, noteQueueFull, type QueueFull } from './lib/health';
 import {
     aggregate,
     lastChange,
@@ -1825,6 +1826,11 @@ export class SqlAdapter extends Adapter {
                 { supportedFeatures: ['update', 'delete', 'deleteRange', 'deleteAll', 'storeState'] },
                 msg.callback,
             );
+        } else if (msg.command === 'getHealth') {
+            // the system health of admin: from what the adapter knows, without asking the database
+            if (msg.callback) {
+                this.sendTo(msg.from, msg.command, healthFindings(this.#healthInput()), msg.callback);
+            }
         } else if (msg.command === 'getHistory') {
             this.getHistorySql(msg);
         } else if (msg.command === 'getCounter') {
@@ -3010,6 +3016,11 @@ export class SqlAdapter extends Adapter {
             this.#keptTotal += kept;
         }
         this.#keptDropped += dropped;
+        // for the system health of admin: since when, and how many were dropped since then
+        if ((kept || dropped) && !this.#keptSince) {
+            this.#keptSince = now;
+        }
+        this.#keptDroppedTotal += dropped;
         if (report) {
             this.#keptLoggedAt = now;
             const lost = this.#takeDroppedText();
@@ -3069,6 +3080,58 @@ export class SqlAdapter extends Adapter {
     #keptDropped = 0;
     /** When the warning about kept values was logged last */
     #keptLoggedAt = 0;
+    /** Since when values are kept for a retry (0: none), for the system health of admin */
+    #keptSince = 0;
+    /** Kept rows dropped because of the limits since {@link #keptSince} */
+    #keptDroppedTotal = 0;
+    /** Why the last write whose rows were kept failed */
+    #keptError = '';
+    /** Requests the full task queue refused, see {@link #queueFull} */
+    #queueRefused: QueueFull | null = null;
+    /** The datapoints whose last write the database refused (not a lost connection): their values are lost */
+    readonly #writeFailed = new Map<string, { error: string; ts: number }>();
+
+    /**
+     * Remember that the database refused the rows of a datapoint, for the system health of admin, until a write of
+     * it works again
+     *
+     * @param id the datapoint
+     * @param err the error of the write
+     */
+    #noteWriteFailed(id: string, err: Error): void {
+        // bounded: admin takes at most 20 findings anyway
+        if (!this.#writeFailed.has(id) && this.#writeFailed.size >= 100) {
+            const oldest = this.#writeFailed.keys().next().value;
+            if (oldest !== undefined) {
+                this.#writeFailed.delete(oldest);
+            }
+        }
+        this.#writeFailed.delete(id);
+        this.#writeFailed.set(id, { error: formatError(err), ts: Date.now() });
+    }
+
+    /** What the system health of admin gets: from memory, without asking the database */
+    #healthInput(): HealthInput {
+        this.#recountKept();
+        let kept: HealthInput['kept'] = null;
+        if (this.#keptSince && (this.#keptTotal || this.#keptDroppedTotal)) {
+            kept = {
+                count: this.#keptTotal,
+                datapoints: this.#kept.size,
+                since: this.#keptSince,
+                dropped: this.#keptDroppedTotal,
+                error: this.#keptError,
+            };
+        }
+        const writeFailed: HealthInput['writeFailed'] = [];
+        for (const [id, failure] of this.#writeFailed) {
+            // a datapoint that is no longer logged writes nothing any more
+            if (this.sqlDPs[id]) {
+                writeFailed.push({ id, ...failure });
+            }
+        }
+        return { kept, queueFull: this.#queueRefused, writeFailed, maxTasks: MAX_TASKS };
+    }
 
     /** Whether the removed `NO_BACKSLASH_ESCAPES` was logged; the pool opens a new connection every minute */
     #sqlModeLogged = false;
@@ -3158,6 +3221,8 @@ export class SqlAdapter extends Adapter {
         if (err && unwritten?.length) {
             const kept = this.#keepForRetry(id, unwritten);
             if (kept) {
+                // the reason for the system health of admin; the code says nothing to the user
+                this.#keptError = formatError(err).replace(` (code: ${DB_UNREACHABLE})`, '');
                 // the other callbacks of a merged insert (#queueInsert) get the same error
                 // object, but not the rows: they are kept with this one
                 this.#keptErrors.add(err);
@@ -3176,9 +3241,24 @@ export class SqlAdapter extends Adapter {
                     cause: err,
                 },
             );
-        } else if (!err && this.#keptDropped) {
+        } else if (err) {
+            // an SQL error: the same rows would fail again, they are lost
+            this.#noteWriteFailed(id, err);
+        } else if (this.#keptDropped) {
             // the database is back before the next warning was due: report the dropped rows now
             this.log.warn(`While the database was not reachable, ${this.#takeDroppedText()}`);
+        }
+        if (!err) {
+            this.#writeFailed.delete(id);
+            if (this.#keptSince) {
+                // the database takes the values again: the episode is over once nothing is kept any more
+                this.#recountKept();
+                if (!this.#keptTotal) {
+                    this.#keptSince = 0;
+                    this.#keptDroppedTotal = 0;
+                    this.#keptError = '';
+                }
+            }
         }
         return err;
     }
@@ -3380,7 +3460,10 @@ export class SqlAdapter extends Adapter {
         this.tasks.length === 1 && this.processTasks();
     }
 
-    /** Whether the task queue is full; queued inserts are not counted, see #queueInsert() */
+    /**
+     * Whether the task queue is full; queued inserts are not counted, see #queueInsert(). Every caller refuses its
+     * request then, which is counted for the system health of admin.
+     */
     #queueFull(): boolean {
         let count = 0;
         for (const task of this.tasks) {
@@ -3388,7 +3471,11 @@ export class SqlAdapter extends Adapter {
                 count++;
             }
         }
-        return count > MAX_TASKS;
+        if (count > MAX_TASKS) {
+            this.#queueRefused = noteQueueFull(this.#queueRefused);
+            return true;
+        }
+        return false;
     }
 
     /**

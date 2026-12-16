@@ -166,7 +166,8 @@
       "help": true,
       "custom": true,
       "getHistory": true,
-      "stopInstance": 10000
+      "stopInstance": 10000,
+      "health": true
     },
     "stopTimeout": 10000,
     "plugins": {

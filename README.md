@@ -712,6 +712,9 @@ cd src-admin && npm start   # development server on http://localhost:4173
 -->
 
 ## Changelog
+### **WORK IN PROGRESS**
+* (@GermanBluefox) Reports to the system health of admin 8.4: values kept in memory because the database does not take them, requests refused by the full queue, and datapoints whose values the database refuses
+
 ### 4.9.0 (2026-12-10)
 * (@GermanBluefox) The database login can be taken from the system credentials (admin 7.9 or newer: Settings → Credentials) instead of user and password in the instance settings
 * (@DutchmanNL) PostgreSQL: new opt-in setting "Aggregate in PostgreSQL". A `getHistory` of one numeric datapoint with `min`, `max`, `minmax`, `average` or `total` gets per interval only the values that decide it, or their sum and number, from the database instead of every stored value. The answer stays the same (#516)

@@ -21,6 +21,7 @@ export const COMMANDS: { command: string; write: boolean; standard?: string }[] 
     { command: 'getDpStatistics', write: false },
     { command: 'features', write: false },
     { command: 'test', write: false },
+    { command: 'getHealth', write: false },
     { command: 'query', write: true },
     { command: 'enableHistory', write: true },
     { command: 'disableHistory', write: true },
@@ -119,7 +120,7 @@ ioBroker (family history): the same names, parameters and answers in history, sq
   datapoints, rows, estimatedBytes, items}; with confirm: true it deletes them and adds {deleted}.
 - destroy {}: drops all tables (and the database, if the adapter created it), then restarts the instance:
   {result: "deleted"} or {error}. Every stored value is lost.
-- test {config}, stopInstance: for the settings and js-controller, not for agents.
+- test {config}, getHealth {lang}, stopInstance: for the settings, admin and js-controller, not for agents.
 
 How to talk to the user:
 - Find the state first (search the objects); name states by their name, give times in local time and values
