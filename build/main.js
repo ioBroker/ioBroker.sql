@@ -2467,12 +2467,21 @@ class SqlAdapter extends adapter_core_1.Adapter {
                 return cb?.(err);
             }
             const type = this.sqlDPs[id].type;
-            // increase timestamp if last is the same
-            if (!isCounter && this.sqlDPs[id].ts && state.ts === this.sqlDPs[id].ts) {
-                state.ts++;
+            // (id, ts) is the primary key: values with the same timestamp would be dropped by the
+            // conflict guard of the INSERT. A run of values within the same millisecond is moved to
+            // last + 1, last + 2, … A late value older than the start of the run keeps its timestamp.
+            const dp = this.sqlDPs[id];
+            if (isCounter) {
+                dp.ts = state.ts;
             }
-            // remember last timestamp
-            this.sqlDPs[id].ts = state.ts;
+            else if (!dp.ts || state.ts > dp.ts) {
+                dp.ts = state.ts;
+                dp.tsRunStart = state.ts;
+            }
+            else if (state.ts >= (dp.tsRunStart ?? dp.ts)) {
+                state.ts = dp.ts + 1;
+                dp.ts = state.ts;
+            }
             // if it was not deleted in this time
             this.sqlDPs[id].list ||= [];
             this.sqlDPs[id].list.push({
