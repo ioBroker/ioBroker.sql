@@ -391,14 +391,14 @@ sendTo('sql.0', 'query', 'SELECT * FROM datapoints', function (result) {
 
 Or get entries for the last hour for ID=system.adapter.admin.0.memRss
 ```js
-sendTo('sql.0', 'query', 'SELECT id FROM datapoints WHERE name="system.adapter.admin.0.memRss"', function (result) {
+sendTo('sql.0', 'query', "SELECT id FROM datapoints WHERE name='system.adapter.admin.0.memRss'", function (result) {
     if (result.error) {
         console.error(result.error);
     } else {
         // show result
         console.log('Rows: ' + JSON.stringify(result.result));
         var now = new Date();
-        now.setHours(-1);
+        now.setHours(now.getHours() - 1);
         sendTo('sql.0', 'query', 'SELECT * FROM ts_number WHERE ts >= ' + now.getTime() + ' AND id=' + result.result[0].id, function (result) {
             console.log('Rows: ' + JSON.stringify(result.result));
         });
@@ -614,7 +614,7 @@ Values will be deleted including defined limits. `ts >= start AND ts <= end`
 
 All three commands accept one single data point as object too, e.g. `sendTo('sql.0', 'deleteAll', {id: 'mbus.0.counter.xxx'}, result => ...)`.
 In this case, the answer is sent after the deletion was executed and it is either `{success: true}` or `{error: "..."}`.
-With an array, the answer is sent immediately and does not tell anything about the single deletions.
+With an array, the answer is sent after the last deletion: `{success: true}`, or `{error: "...", errors: [...]}` if entries failed.
 
 ## change state
 If you want to change entry's value, quality or acknowledge flag in the database, you can use the build in system function **update**:
@@ -701,7 +701,7 @@ The data browser is a JSON-Config `custom` component. Its sources are in `src-ad
 `admin/custom` is committed:
 
 ```bash
-npm run npm:admin      # install the dependencies of the component (only once)
+npm run npm            # install the dependencies of the adapter and of the component (only once)
 npm run build:admin    # clean, build and copy into admin/custom
 cd src-admin && npm start   # development server on http://localhost:4173
 ```
