@@ -18,7 +18,6 @@ services:
             MYSQL_DATABASE: 'iobroker'
             MYSQL_USER: 'iobroker'
             MYSQL_PASSWORD: 'iobroker'
-            MYSQL_ALLOW_EMPTY_PASSWORD: 'false'
             MYSQL_ROOT_PASSWORD: '${config.dockerMysql.rootPassword:-root_iobroker}'
         volumes:
             - mysql_data:/var/lib/mysql
