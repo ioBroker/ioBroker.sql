@@ -721,6 +721,7 @@ cd src-admin && npm start   # development server on http://localhost:4173
 * (@Schimi1983) Docker: the phpMyAdmin page can be reached on the configured port
 * (@Schimi1983) Docker: the root password of the MySQL container must not be empty. Before, an empty field created a database whose administrator had no password
 * (@Schimi1983) Data browser: rows of a datapoint selected before no longer replace the ones of the selected datapoint
+* (@Schimi1983) "Write NULL values on start/stop boundaries" is hidden with SQLite and without parallel requests, where it never had an effect
 
 ### 4.9.0 (2026-12-10)
 * (@GermanBluefox) The database login can be taken from the system credentials (admin 7.9 or newer: Settings → Credentials) instead of user and password in the instance settings

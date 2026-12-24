@@ -305,6 +305,7 @@
                 "writeNulls": {
                     "newLine": true,
                     "type": "checkbox",
+                    "hidden": "!data.dockerMysql?.enabled && (data.dbtype === 'sqlite' || data.multiRequests === false)",
                     "label": "Write NULL values on start/stop boundaries",
                     "help": "Writes an empty value when logging starts or stops, so charts show a gap for the time without data instead of a straight line.",
                     "xs": 12,
@@ -470,6 +471,7 @@
                 },
                 "writeNulls": {
                     "newLine": true,
+                    "hidden": "!data.dockerMysql?.enabled && (data.dbtype === 'sqlite' || data.multiRequests === false)",
                     "label": "Write NULL values on start/stop boundaries",
                     "help": "Writes an empty value when logging starts or stops, so charts show a gap for the time without data instead of a straight line.",
                     "type": "checkbox",
