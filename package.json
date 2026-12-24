@@ -60,6 +60,7 @@
   ],
   "scripts": {
     "test:package": "mocha test/testPackageFiles.js --exit",
+    "test:unit": "mocha --exit \"test/test!(MySQL*|PostgreSQL*|MSSQL*|SQLite*).js\"",
     "test:integration": "mocha --exit",
     "test": "mocha --exit",
     "lint": "eslint -c eslint.config.mjs && cd src-admin && eslint -c eslint.config.mjs",
