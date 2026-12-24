@@ -572,6 +572,10 @@ class SqlAdapter extends adapter_core_1.Adapter {
                 }
             }
         }
+        else if (client) {
+            // the pool was closed while this connection was in use: nobody else closes it
+            client.disconnect();
+        }
     }
     normalizeCustomConfig(customConfig) {
         // maxLength
@@ -736,6 +740,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
         this.log.info(`enabled logging of ${id}, Alias=${id !== realId}, WriteNulls=${writeNull}`);
     }
     setConnected(isConnected) {
+        if (isConnected && this.finished) {
+            return; // a connect that was still running when the instance was stopped
+        }
         if (this.sqlConnected !== isConnected) {
             this.sqlConnected = isConnected;
             void this.setState('info.connection', this.sqlConnected, true);
@@ -782,6 +789,11 @@ class SqlAdapter extends adapter_core_1.Adapter {
         this.connectionErrorCount = 0;
     }
     connect(callback) {
+        if (this.finished) {
+            // Stopped while a connect was still running. In compact mode the process goes on, and so did the
+            // reconnects of the stopped instance.
+            return;
+        }
         if (this.reconnectTimeout) {
             clearTimeout(this.reconnectTimeout);
             this.reconnectTimeout = null;
@@ -971,6 +983,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
             }
         }
         this.allScripts(this.sqlFuncs.init(this.config.dbname, this.config.doNotCreateDatabase), 0, err => {
+            if (this.finished) {
+                return;
+            }
             if (err) {
                 //this.log.error(err);
                 this.reconnectTimeout && clearTimeout(this.reconnectTimeout);
@@ -4956,6 +4971,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
                 : undefined,
         };
         for (let attempt = 1; attempt <= retries; attempt++) {
+            if (this.finished) {
+                return;
+            }
             const client = new mysql_client_1.MySQL2Client(mySQLOptions);
             try {
                 await client.connectAsync();
@@ -5105,6 +5123,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
         // the adapter would start, report nothing and never call connect() (#104).
         if (config.dbtype === 'sqlite' || this.config.host || this.config.socketPath) {
             this.connect(async () => {
+                if (this.finished) {
+                    return;
+                }
                 // `enableHistory` only writes the object and leaves the activation to `objectChange`, so
                 // subscribing after the view was read left a gap: a message that arrived in between was
                 // answered with `success: true` and then silently lost, because nothing delivered its
@@ -5118,6 +5139,10 @@ class SqlAdapter extends adapter_core_1.Adapter {
                 }
                 // read all custom settings
                 this.getObjectView('system', 'custom', {}, (err, doc) => {
+                    if (this.finished) {
+                        // stopped meanwhile: the timers started below would never be cleared
+                        return;
+                    }
                     let count = 0;
                     if (doc?.rows) {
                         for (let i = 0, l = doc.rows.length; i < l; i++) {

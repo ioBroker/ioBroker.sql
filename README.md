@@ -717,6 +717,7 @@ cd src-admin && npm start   # development server on http://localhost:4173
 * (@Schimi1983) *Log changes only*: a relog interval of more than 24.8 days no longer floods the database, it is limited to 24.8 days now. A change of the object (e.g. its name) no longer writes the unchanged value again
 * (@Schimi1983) Text datapoints: the first value after a start and values from `storeState` are stored as they are. Before, `1.10` was stored as `1.1` and an empty text as `NaN`
 * (@Schimi1983) Disabling a datapoint while its data type is still being read no longer stops the instance. SQLite: values that arrive after a `deleteAll` are no longer deleted with the old ones
+* (@Schimi1983) Compact mode: an instance that is stopped while it connects to the database no longer opens the connection again
 
 ### 4.9.0 (2026-12-10)
 * (@GermanBluefox) The database login can be taken from the system credentials (admin 7.9 or newer: Settings → Credentials) instead of user and password in the instance settings
