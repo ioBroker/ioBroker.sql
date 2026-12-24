@@ -143,11 +143,14 @@ describe('Test every message is answered', function () {
 
     it('two connection tests at the same time get one answer each, their own', async function () {
         const { connect, execute, disconnect } = SQLite3Client.prototype;
+        const isSlow = client => client.options.fileName === '/slow.db';
         SQLite3Client.prototype.connect = function (cb) {
-            const slow = this.options.fileName === '/slow.db';
-            setTimeout(() => cb(slow ? new Error('cannot open /slow.db') : undefined), slow ? 60 : 20);
+            setTimeout(cb, isSlow(this) ? 60 : 20);
         };
-        SQLite3Client.prototype.execute = (_sql, cb) => cb(null, []);
+        // the connect works and the statement fails: that is the result the shared timer swallowed
+        SQLite3Client.prototype.execute = function (_sql, cb) {
+            cb(isSlow(this) ? new Error('cannot read /slow.db') : null, []);
+        };
         SQLite3Client.prototype.disconnect = () => {};
         try {
             const { answers, send } = setup();
@@ -156,7 +159,7 @@ describe('Test every message is answered', function () {
             await wait(120);
             assert.deepStrictEqual(answers, [
                 { callback: { id: 'fast' }, answer: { error: null } },
-                { callback: { id: 'slow' }, answer: { error: 'cannot open /slow.db' } },
+                { callback: { id: 'slow' }, answer: { error: 'cannot read /slow.db' } },
             ]);
         } finally {
             Object.assign(SQLite3Client.prototype, { connect, execute, disconnect });

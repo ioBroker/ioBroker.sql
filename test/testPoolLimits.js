@@ -283,10 +283,9 @@ describe('Test a stop while the database connection is being opened', function (
     });
 
     it('without a stop the start goes on', async function () {
-        let started = false;
-        const { adapter, connected } = connecting(() => (started = true));
-        await wait(80);
-        assert.strictEqual(started, true);
+        let adapter, connected;
+        // no fixed wait: the timers of the fake driver take much longer on Windows
+        await new Promise(resolve => ({ adapter, connected } = connecting(resolve)));
         assert.strictEqual(connected.at(-1), true);
         adapter.clientPool.close();
     });
