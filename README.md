@@ -719,6 +719,7 @@ cd src-admin && npm start   # development server on http://localhost:4173
 * (@Schimi1983) Disabling a datapoint while its data type is still being read no longer stops the instance. SQLite: values that arrive after a `deleteAll` are no longer deleted with the old ones
 * (@Schimi1983) Compact mode: an instance that is stopped while it connects to the database no longer opens the connection again
 * (@Schimi1983) Docker: the phpMyAdmin page can be reached on the configured port
+* (@Schimi1983) Data browser: rows of a datapoint selected before no longer replace the ones of the selected datapoint
 
 ### 4.9.0 (2026-12-10)
 * (@GermanBluefox) The database login can be taken from the system credentials (admin 7.9 or newer: Settings → Credentials) instead of user and password in the instance settings
