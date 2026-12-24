@@ -442,7 +442,6 @@ export class SqlAdapter extends Adapter {
     private subscribeAll = false;
     private clientPool: SQLClientPool | null = null;
     private reconnectTimeout: NodeJS.Timeout | null = null;
-    private testConnectTimeout: NodeJS.Timeout | null = null;
     private dpOverviewTimeout: NodeJS.Timeout | null = null;
     private bufferChecker: NodeJS.Timeout | null = null;
     /** Writes the buffers of all datapoints every `pgWriteWindow` ms (#516) */
@@ -1340,6 +1339,18 @@ export class SqlAdapter extends Adapter {
             sqLiteOptions = { fileName: this.getSqlLiteDir(config.fileName) };
         }
 
+        // Of this test only: two tests can run at the same time (two browser windows), and with a shared timer
+        // the first result cancelled the timeout of the second one, whose own result was then never sent.
+        let timeout: ioBroker.Timeout | undefined;
+        let answered = false;
+        const answer = (error: string | null): void => {
+            this.clearTimeout(timeout);
+            if (!answered) {
+                answered = true;
+                this.sendTo(msg.from, msg.command, { error }, msg.callback);
+            }
+        };
+
         try {
             let client: SQLClient | undefined;
             if (config.dbtype === 'postgresql' && postgreSQLOptions) {
@@ -1356,19 +1367,12 @@ export class SqlAdapter extends Adapter {
             }
             client.on?.('error', (err?: unknown): void => this.log.warn(`SQL client error: ${formatError(err)}`));
 
-            this.testConnectTimeout = setTimeout(() => {
-                this.testConnectTimeout = null;
-                this.sendTo(msg.from, msg.command, { error: 'connect timeout' }, msg.callback);
-            }, 5000);
+            timeout = this.setTimeout(() => answer('connect timeout'), 5000);
 
             const err = await new Promise<Error | null | undefined>(resolve =>
                 client.connect((err?: Error | null): void => {
                     if (err) {
-                        if (this.testConnectTimeout) {
-                            clearTimeout(this.testConnectTimeout);
-                            this.testConnectTimeout = null;
-                        }
-                        this.sendTo(msg.from, msg.command, { error: formatError(err) }, msg.callback);
+                        resolve(err);
                         return;
                     }
 
@@ -1379,18 +1383,9 @@ export class SqlAdapter extends Adapter {
                 }),
             );
 
-            if (this.testConnectTimeout) {
-                clearTimeout(this.testConnectTimeout);
-                this.testConnectTimeout = null;
-                this.sendTo(msg.from, msg.command, { error: err ? formatError(err) : null }, msg.callback);
-                return;
-            }
+            answer(err ? formatError(err) : null);
         } catch (ex) {
-            if (this.testConnectTimeout) {
-                clearTimeout(this.testConnectTimeout);
-                this.testConnectTimeout = null;
-            }
-            this.sendTo(msg.from, msg.command, { error: ex.toString() }, msg.callback);
+            answer(formatError(ex));
         }
     }
 
@@ -1726,10 +1721,6 @@ export class SqlAdapter extends Adapter {
             clearTimeout(this.reconnectTimeout);
             this.reconnectTimeout = null;
         }
-        if (this.testConnectTimeout) {
-            clearTimeout(this.testConnectTimeout);
-            this.testConnectTimeout = null;
-        }
         if (this.dpOverviewTimeout) {
             clearTimeout(this.dpOverviewTimeout);
             this.dpOverviewTimeout = null;
@@ -1834,7 +1825,13 @@ export class SqlAdapter extends Adapter {
         } else if (msg.command === 'lastChange') {
             void this.answerStandard(msg, lastChange);
         } else if (msg.command === 'test') {
-            void this.testConnection(msg);
+            // e.g. the directory of the SQLite file cannot be created: a rejection nobody handles stops the instance
+            this.testConnection(msg).catch(e => {
+                this.log.warn(`Cannot test the connection: ${formatError(e)}`);
+                if (msg.callback) {
+                    this.sendTo(msg.from, msg.command, { error: formatError(e) }, msg.callback);
+                }
+            });
         } else if (msg.command === 'destroy') {
             this.destroyDB(msg);
         } else if (msg.command === 'query') {
@@ -1848,7 +1845,12 @@ export class SqlAdapter extends Adapter {
         } else if (msg.command === 'deleteRange') {
             this.deleteHistoryEntry(msg);
         } else if (msg.command === 'storeState') {
-            this.storeState(msg).catch(e => this.log.error(`Cannot store state: ${e}`));
+            this.storeState(msg).catch(e => {
+                this.log.error(`Cannot store state: ${formatError(e)}`);
+                if (msg.callback) {
+                    this.sendTo(msg.from, msg.command, { error: formatError(e) }, msg.callback);
+                }
+            });
         } else if (msg.command === 'getRawEntries') {
             this.getRawEntries(msg);
         } else if (msg.command === 'getDatapoints') {
@@ -1872,6 +1874,12 @@ export class SqlAdapter extends Adapter {
                     setTimeout(() => (this.stop ? this.stop() : this.terminate?.()), 200);
                 }
             });
+        } else {
+            // a typo, or a command of a newer version: without an answer the sender waits for ever
+            this.log.debug(`Unknown command "${msg.command}" from ${msg.from}`);
+            if (msg.callback) {
+                this.sendTo(msg.from, msg.command, { error: `Unknown command: ${msg.command}` }, msg.callback);
+            }
         }
     }
 
@@ -4615,7 +4623,9 @@ export class SqlAdapter extends Adapter {
         } else {
             // if all IDs requested
             let rows: (IobDataEntryEx & { date?: Date; id?: string })[] = [];
-            let count = 0;
+            // set before the reads: without a connection they fail at once, and each of them sent an answer
+            let count = dbNames.length;
+            let firstError: Error | null = null;
             this.getCachedData(options, (cacheData, isFull, includesInFlightData, earliestTs) => {
                 if (isFull && cacheData.length) {
                     cacheData.sort(sortByTs);
@@ -4633,15 +4643,26 @@ export class SqlAdapter extends Adapter {
                         options.end = earliestTs;
                     }
                     for (let db = 0; db < dbNames.length; db++) {
-                        count++;
                         this.getDataFromDB(dbNames[db], options, (err, data) => {
+                            firstError ||= err;
                             if (data) {
                                 rows = rows.concat(data);
                             }
                             if (!--count) {
+                                if (firstError && rows.length) {
+                                    this.log.warn(`History of all IDs is incomplete: ${formatError(firstError)}`);
+                                }
                                 rows.sort(sortByTs);
                                 try {
-                                    sendResponse(this, msg, '', options, rows as IobDataEntry[], startTime);
+                                    // without rows, the error is the answer: an empty list means "no data"
+                                    sendResponse(
+                                        this,
+                                        msg,
+                                        '',
+                                        options,
+                                        firstError && !rows.length ? formatError(firstError) : (rows as IobDataEntry[]),
+                                        startTime,
+                                    );
                                 } catch (e) {
                                     sendResponse(this, msg, '', options, e.toString(), startTime);
                                 }
@@ -5080,9 +5101,11 @@ export class SqlAdapter extends Adapter {
         if (Array.isArray(msg.message)) {
             this.log.debug(`storeState ${msg.message.length} items`);
             for (let i = 0; i < msg.message.length; i++) {
-                const id = this.aliasMap[msg.message[i].id] ? this.aliasMap[msg.message[i].id] : msg.message[i].id;
+                // an empty entry (`null`) is reported like any other invalid one, and the rest is stored
+                const item = msg.message[i] || {};
+                const id = this.aliasMap[item.id] ? this.aliasMap[item.id] : item.id;
                 try {
-                    await this.storeStatePushData(id, msg.message[i].state, msg.message[i].rules);
+                    await this.storeStatePushData(id, item.state, item.rules);
                     successCount++;
                 } catch (err) {
                     errors.push(err.message);
@@ -5532,7 +5555,7 @@ export class SqlAdapter extends Adapter {
     getDpOverview(msg: ioBroker.Message): void {
         const result: { [id: string]: { name: string; type?: 'number' | 'string' | 'boolean' } }[] = [];
         const query = this.sqlFuncs!.getIdSelect(this.config.dbname);
-        this.log.info(statementToString(query));
+        this.#debugStatement(query);
 
         this.borrowClientFromPool((err, client) => {
             if (err || !client) {
@@ -5563,7 +5586,9 @@ export class SqlAdapter extends Adapter {
                     return;
                 }
 
-                this.log.info(`Query result ${JSON.stringify(rows)}`);
+                if (this.#isDebug()) {
+                    this.log.debug(`Query result ${JSON.stringify(rows)}`);
+                }
 
                 if (rows?.length) {
                     for (let r = 0; r < rows.length; r++) {
@@ -5585,7 +5610,9 @@ export class SqlAdapter extends Adapter {
                         }
                     }
 
-                    this.log.info(`initialisation result: ${JSON.stringify(result)}`);
+                    if (this.#isDebug()) {
+                        this.log.debug(`initialisation result: ${JSON.stringify(result)}`);
+                    }
                 }
 
                 // Also with an empty table: this returns the connection and sends the answer.
@@ -5605,7 +5632,7 @@ export class SqlAdapter extends Adapter {
                 this.getFirstTsForIds(client, ((typeId as number) + 1) as 0 | 1 | 2, resultData, msg);
             } else {
                 const query = this.sqlFuncs!.getFirstTs(this.config.dbname, dbNames[typeId]);
-                this.log.info(statementToString(query));
+                this.#debugStatement(query);
 
                 client.execute<{ id: number; ts: number }>(query, (err, rows /* , fields */) => {
                     if (err) {
@@ -5623,7 +5650,9 @@ export class SqlAdapter extends Adapter {
                         return;
                     }
 
-                    this.log.info(`Query result ${JSON.stringify(rows)}`);
+                    if (this.#isDebug()) {
+                        this.log.debug(`Query result ${JSON.stringify(rows)}`);
+                    }
 
                     if (rows?.length) {
                         for (let r = 0; r < rows.length; r++) {
@@ -5633,7 +5662,9 @@ export class SqlAdapter extends Adapter {
                         }
                     }
 
-                    this.log.info(`enhanced result (${typeId}): ${JSON.stringify(resultData)}`);
+                    if (this.#isDebug()) {
+                        this.log.debug(`enhanced result (${typeId}): ${JSON.stringify(resultData)}`);
+                    }
                     this.dpOverviewTimeout = setTimeout(
                         (_client, typeId, resultData, msg) => {
                             this.dpOverviewTimeout = null;
@@ -5650,7 +5681,7 @@ export class SqlAdapter extends Adapter {
         } else {
             this.returnClientToPool(client);
 
-            this.log.info('consolidate data ...');
+            this.log.debug('consolidate data ...');
             const result: { [id: string]: { type: 'number' | 'string' | 'boolean' | 'undefined'; ts?: number } } = {};
             for (let ti = 0; ti < dbNames.length; ti++) {
                 if (resultData[ti]) {
@@ -5677,7 +5708,9 @@ export class SqlAdapter extends Adapter {
                     }
                 }
             }
-            this.log.info(`Result: ${JSON.stringify(result)}`);
+            if (this.#isDebug()) {
+                this.log.debug(`Result: ${JSON.stringify(result)}`);
+            }
             this.sendTo(
                 msg.from,
                 msg.command,
@@ -5705,12 +5738,13 @@ export class SqlAdapter extends Adapter {
 
         this.extendForeignObject(msg.message.id, obj, err => {
             if (err) {
-                this.log.error(`enableHistory: ${err}`);
+                this.log.error(`enableHistory: ${formatError(err)}`);
                 this.sendTo(
                     msg.from,
                     msg.command,
                     {
-                        error: err,
+                        // an Error object arrives as {}
+                        error: formatError(err),
                     },
                     msg.callback,
                 );
@@ -5744,12 +5778,13 @@ export class SqlAdapter extends Adapter {
 
         this.extendForeignObject(msg.message.id, obj, err => {
             if (err) {
-                this.log.error(`disableHistory: ${err}`);
+                this.log.error(`disableHistory: ${formatError(err)}`);
                 this.sendTo(
                     msg.from,
                     msg.command,
                     {
-                        error: err,
+                        // an Error object arrives as {}
+                        error: formatError(err),
                     },
                     msg.callback,
                 );
