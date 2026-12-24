@@ -37,7 +37,8 @@ services:
         depends_on:
             - mysql
         ports:
-            - '${config.dockerPhpMyAdmin.bind:-127.0.0.1}:${config_dockerPhpMyAdmin_port:-8080}:8080'
+            # Apache in the image listens on port 80
+            - '${config.dockerPhpMyAdmin.bind:-127.0.0.1}:${config_dockerPhpMyAdmin_port:-8080}:80'
         environment:
             MYSQL_ROOT_PASSWORD: '${config.dockerMysql.rootPassword:-root_iobroker}'
             MYSQL_USER: 'iobroker'
