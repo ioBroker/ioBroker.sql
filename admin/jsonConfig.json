@@ -350,6 +350,8 @@
                     "type": "number",
                     "label": "log changes interval(s)",
                     "help": "0 = disable",
+                    "min": 0,
+                    "max": 2147483,
                     "xs": 12,
                     "sm": 12,
                     "md": 6,

@@ -42,7 +42,7 @@ import {
     type DeleteRequest,
     type UpdateState,
 } from './lib/messages';
-import { isSameValue, parseLimit } from './lib/values';
+import { isSameValue, parseLimit, parseRelogInterval, textToNumber } from './lib/values';
 import { isPlainPassword } from './lib/password';
 import { type DbLogin, readDbLogin, usesStoredCredential, watchDbLogin } from './lib/credentials';
 import { pickRowByName } from './lib/names';
@@ -358,6 +358,8 @@ type SQLPointConfig = {
     index: number;
     dbType: 0 | 1 | 2;
     config: SqlCustomConfigTyped;
+    /** `config.storageType` was "automatic" and holds the detected type now, see reInit() */
+    storageTypeDetected?: boolean;
     state: IobDataEntryEx | null;
     skipped: IobDataEntryEx | undefined | null;
     /** last value dropped by blockTime, used by reLogHelper so it does not repeat a stale value */
@@ -895,7 +897,7 @@ export class SqlAdapter extends Adapter {
 
         // changesRelogInterval
         if (customConfig.changesRelogInterval || customConfig.changesRelogInterval === 0) {
-            customConfig.changesRelogInterval = parseInt(customConfig.changesRelogInterval as string, 10) || 0;
+            customConfig.changesRelogInterval = parseRelogInterval(customConfig.changesRelogInterval);
         } else {
             customConfig.changesRelogInterval = this.config.changesRelogInterval;
         }
@@ -921,7 +923,12 @@ export class SqlAdapter extends Adapter {
 
     reInit(id: string, realId: string, formerAliasId: string, obj: ioBroker.StateObject): void {
         const customConfig = this.normalizeCustomConfig(obj.common.custom?.[this.namespace]);
-        if (this.sqlDPs[formerAliasId]?.config && isEqual(customConfig, this.sqlDPs[formerAliasId].config)) {
+        const former = this.sqlDPs[formerAliasId];
+        // The detected type replaces the setting "automatic". Comparing with it made every change of the object
+        // (name, room, ...) a new configuration: the datapoint started anew, and "changes only" wrote the same
+        // value once more.
+        const formerConfig = former?.storageTypeDetected ? { ...former.config, storageType: false } : former?.config;
+        if (formerConfig && isEqual(customConfig, formerConfig)) {
             if (obj.common.custom?.[this.namespace].enableDebugLogs) {
                 this.log.debug(`Object ${id} unchanged. Ignore`);
             }
@@ -1887,6 +1894,11 @@ export class SqlAdapter extends Adapter {
         if (this.tasksStart?.length) {
             const task = this.tasksStart.shift()!;
             const sqlDP = this.sqlDPs[task.id];
+            if (!sqlDP?.config) {
+                // disabled since the start value was requested
+                setImmediate(() => this.processStartValues(callback));
+                return;
+            }
             if (sqlDP.config.changesOnly) {
                 void this.getForeignState(sqlDP.realId, (err, state) => {
                     const now = task.now || Date.now();
@@ -1969,10 +1981,8 @@ export class SqlAdapter extends Adapter {
                 return this.log.warn(`state value undefined received for ${id} which is not allowed. Ignoring.`);
             }
 
-            if (typeof state.val === 'string' && settings.storageType !== 'String') {
-                if (isFinite(state.val as any)) {
-                    state.val = parseFloat(state.val);
-                }
+            if (typeof state.val === 'string') {
+                state.val = textToNumber(state.val, this.#knownType(id));
             }
 
             if (settings.enableDebugLogs) {
@@ -2269,6 +2279,9 @@ export class SqlAdapter extends Adapter {
                 this.pushHistory(_id, this.sqlDPs[_id].state, true);
             } else {
                 void this.getForeignState(this.sqlDPs[_id].realId, (err, state) => {
+                    if (!this.sqlDPs[_id]) {
+                        return; // disabled meanwhile
+                    }
                     if (err) {
                         this.log.info(`init timed Relog: can not get State for ${_id} : ${err}`);
                     } else if (!state) {
@@ -2285,6 +2298,20 @@ export class SqlAdapter extends Adapter {
                 });
             }
         }
+    }
+
+    /**
+     * The data type a datapoint is stored with, or `undefined` as long as it is not known.
+     *
+     * With the automatic storage type, `config.storageType` is only filled in while the first value is written.
+     * The type in the database is known before that. For a datapoint without settings (`storeState`), it is
+     * the only one.
+     *
+     * @param id the datapoint
+     */
+    #knownType(id: string): 0 | 1 | 2 | undefined {
+        const { config, type, dbType } = this.sqlDPs[id];
+        return config?.storageType ? types[config.storageType.toLowerCase()] : (type ?? dbType);
     }
 
     pushHelper(_id: string, state?: IobDataEntryEx, cb?: (err?: Error | null) => void): void {
@@ -2306,11 +2333,11 @@ export class SqlAdapter extends Adapter {
                 this.log.debug(`Datatype ${_id}: Currently: ${typeof val}, StorageType: ${_settings.storageType}`);
             }
 
-            if (typeof val === 'string' && _settings.storageType !== 'String') {
+            const type = this.#knownType(_id);
+            if (typeof val === 'string' && type !== types.string) {
                 _settings.enableDebugLogs && this.log.debug(`Do Automatic Datatype conversion for ${_id}`);
-                if (isFinite(val as any)) {
-                    val = parseFloat(val);
-                } else if (val === 'true') {
+                val = textToNumber(val, type);
+                if (val === 'true') {
                     val = true;
                 } else if (val === 'false') {
                     val = false;
@@ -2633,6 +2660,7 @@ export class SqlAdapter extends Adapter {
                 sqlDP.type = sqlDP.dbType;
                 if (sqlDP.config) {
                     sqlDP.config.storageType = storageTypes[sqlDP.type];
+                    sqlDP.storageTypeDetected = true;
                 }
                 this.log.debug(`Type (from DB-Type) for ${task.id}: ${sqlDP.type}`);
                 this.processVerifyTypes(task);
@@ -2642,14 +2670,10 @@ export class SqlAdapter extends Adapter {
                         this.log.warn(`Error while get Object for Def for ${sqlDP.realId}: ${err}`);
                     }
 
-                    if (!sqlDP) {
-                        this.log.warn(`Ignore type lookup for ${task.id} because not enabled anymore`);
-                        task.cb?.(new Error(`Ignore type lookup for ${task.id} because not enabled anymore`));
-                        task.cb = null;
-                        return setImmediate(() => {
-                            this.tasksReadType.shift();
-                            this.processReadTypes();
-                        });
+                    if (this.sqlDPs[task.id] !== sqlDP) {
+                        // disabled meanwhile (answered with an error there), or replaced by reInit() after a change
+                        // of its settings: look up the type of the new entry
+                        this.processReadTypes();
                     } else if (obj?.common?.type && types[obj.common.type.toLowerCase()] !== undefined) {
                         // read type from object
                         this.log.debug(
@@ -2658,19 +2682,15 @@ export class SqlAdapter extends Adapter {
                         sqlDP.type = types[obj.common.type.toLowerCase() as 'string' | 'number' | 'boolean'];
                         if (sqlDP.config) {
                             sqlDP.config.storageType = storageTypes[sqlDP.type];
+                            sqlDP.storageTypeDetected = true;
                         }
                         this.log.debug(`Type (from Obj) for ${task.id}: ${sqlDP.type}`);
                         this.processVerifyTypes(task);
                     } else if (sqlDP.type === undefined) {
                         void this.getForeignState(sqlDP.realId, (err, state) => {
-                            if (!this.sqlDPs[task.id]) {
-                                this.log.warn(`Ignore type lookup for ${task.id} because not enabled anymore`);
-                                task.cb?.(new Error(`Ignore type lookup for ${task.id} because not enabled anymore`));
-                                task.cb = null;
-                                return setImmediate(() => {
-                                    this.tasksReadType.shift();
-                                    this.processReadTypes();
-                                });
+                            if (this.sqlDPs[task.id] !== sqlDP) {
+                                this.processReadTypes(); // as above
+                                return;
                             }
 
                             if (err && task.state) {
@@ -2688,6 +2708,7 @@ export class SqlAdapter extends Adapter {
                                 this.sqlDPs[task.id].type = types[typeof state.val];
                                 if (this.sqlDPs[task.id].config) {
                                     this.sqlDPs[task.id].config.storageType = storageTypes[this.sqlDPs[task.id].type];
+                                    this.sqlDPs[task.id].storageTypeDetected = true;
                                 }
                             } else {
                                 this.log.warn(
@@ -2712,6 +2733,16 @@ export class SqlAdapter extends Adapter {
     }
 
     processVerifyTypes(task: { id: string; state: IobDataEntryEx; cb?: ((err?: Error | null) => void) | null }): void {
+        const sqlDP = this.sqlDPs[task.id];
+        const goOn = (): void => {
+            if (this.sqlDPs[task.id] === sqlDP) {
+                this.processVerifyTypes(task);
+            } else {
+                // disabled or replaced while the type was written, as in processReadTypes()
+                this.processReadTypes();
+            }
+        };
+
         if (
             this.sqlDPs[task.id].index !== undefined &&
             this.sqlDPs[task.id].type !== undefined &&
@@ -2730,7 +2761,7 @@ export class SqlAdapter extends Adapter {
             return this.borrowClientFromPool((err, client) => {
                 if (err || !client) {
                     this.returnClientToPool(client);
-                    this.processVerifyTypes(task);
+                    goOn();
                     return;
                 }
 
@@ -2743,7 +2774,7 @@ export class SqlAdapter extends Adapter {
                     } else {
                         this.log.info(`changed history configuration to pin detected datatype for ${task.id}`);
                     }
-                    this.processVerifyTypes(task);
+                    goOn();
                 });
             });
         }
@@ -3450,6 +3481,9 @@ export class SqlAdapter extends Adapter {
                             this.tasks.splice(i, 1);
                             i--;
                         }
+                    } else if (this.tasks[i].operation !== 'select') {
+                        // the same rule as in #queueInsert(): rows that came after e.g. `deleteAll` are written after it
+                        break;
                     }
                 }
                 this._insertValuesIntoDB(
@@ -5859,11 +5893,7 @@ export class SqlAdapter extends Adapter {
                 ? 0
                 : parseInt(config.requestInterval as string, 10) || 0;
 
-        if (config.changesRelogInterval !== null && config.changesRelogInterval !== undefined) {
-            config.changesRelogInterval = parseInt(config.changesRelogInterval as string, 10);
-        } else {
-            config.changesRelogInterval = 0;
-        }
+        config.changesRelogInterval = parseRelogInterval(config.changesRelogInterval);
 
         if (!clients[config.dbtype]) {
             this.log.error(`Unknown DB type: ${config.dbtype}`);
@@ -6161,6 +6191,7 @@ export class SqlAdapter extends Adapter {
                                 this.sqlDPs[id] ||= {} as SQLPointConfig;
                                 const sqlDP = this.sqlDPs[id];
                                 sqlDP.config = config;
+                                sqlDP.storageTypeDetected = false;
                                 if (storedIndex !== null) {
                                     sqlDP.index = storedIndex;
                                 }

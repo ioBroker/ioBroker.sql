@@ -54,7 +54,7 @@ Every setting has a short explanation below its field. The sections below descri
 - **Debounce Time** - Protection against unstable values to make sure that only stable values are logged when the value did not change in the defined amount of Milliseconds. ATTENTION: If values change more often than this setting effectively, no value will be logged (because any value is unstable)
 - **Blocktime** - Defines for how long after storing the last value no further value is stored. When the given time in Milliseconds is over, then the next value that fulfills all other checks is logged.
 - **Record changes only** - This function makes sure that only changed values are logged if they fulfill other checks (see below). Same values will not be logged.
-- **still record the same values (seconds)** - When using "Record changes only" you can set a time interval in seconds here after which also unchanged values will be re-logged into the DB. You can detect the values re-logged by the adapter with the "from" field.
+- **still record the same values (seconds)** - When using "Record changes only" you can set a time interval in seconds here after which also unchanged values will be re-logged into the DB. The maximum is 2147483 seconds (about 24.8 days). You can detect the values re-logged by the adapter with the "from" field.
 - **Minimum difference from the last value** - When using "Record changes only" you can define the required minimum difference between the new value and the last value. If this is not reached, the value is not recorded.
 - **ignore 0 or null values (==0)** - You can define if 0 or null values should be ignored.
 - **ignore values below zero (<0)** - You can define if values below zero should be ignored.
@@ -714,6 +714,9 @@ cd src-admin && npm start   # development server on http://localhost:4173
 ## Changelog
 ### **WORK IN PROGRESS**
 * (@Schimi1983) Every message is answered: also an unknown command, a list in `storeState` with an empty entry and a failed connection test. `getHistory` with the ID `*`, `enableHistory` and `disableHistory` report the reason of an error. `getDpOverview` writes its results to the log only with log level debug
+* (@Schimi1983) *Log changes only*: a relog interval of more than 24.8 days no longer floods the database, it is limited to 24.8 days now. A change of the object (e.g. its name) no longer writes the unchanged value again
+* (@Schimi1983) Text datapoints: the first value after a start and values from `storeState` are stored as they are. Before, `1.10` was stored as `1.1` and an empty text as `NaN`
+* (@Schimi1983) Disabling a datapoint while its data type is still being read no longer stops the instance. SQLite: values that arrive after a `deleteAll` are no longer deleted with the old ones
 
 ### 4.9.0 (2026-12-10)
 * (@GermanBluefox) The database login can be taken from the system credentials (admin 7.9 or newer: Settings → Credentials) instead of user and password in the instance settings

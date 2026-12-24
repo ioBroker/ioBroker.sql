@@ -700,6 +700,31 @@ describe('Test flushing many datapoints (#587, C5)', function () {
         assert.strictEqual(adapter.tasks[3].list.length, 2);
     });
 
+    it('SQLite: starting an insert does not take the rows from behind a delete message', function (done) {
+        const adapter = adapterWith(1);
+        adapter.multiRequests = false;
+        const order = [];
+        adapter._executeQuery = (query, _id, cb) => {
+            order.push(query);
+            setImmediate(() => cb());
+        };
+        adapter._insertValuesIntoDB = (list, _index, _id, cb) => {
+            order.push(`insert ${list.map(r => r.state.ts).join(',')}`);
+            setImmediate(() => cb());
+        };
+        const queue = query => adapter.tasks.push({ operation: 'query', query, id: 'dp0' });
+        queue('running');
+        adapter.processTasks();
+        adapter.pushValuesIntoDB('dp0', [row(1)]);
+        queue('DELETE');
+        adapter.pushValuesIntoDB('dp0', [row(2)]);
+        queue('last');
+        setTimeout(() => {
+            assert.deepStrictEqual(order, ['running', 'insert 1', 'DELETE', 'insert 2', 'last']);
+            done();
+        }, 50);
+    });
+
     it('stop: waits for a flush that is still running before closing the pool', function (done) {
         const adapter = adapterWith(200);
         adapter.multiRequests = false;
