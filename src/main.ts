@@ -979,6 +979,10 @@ export class SqlAdapter extends Adapter {
         }
 
         const writeNull = !this.sqlDPs[id]?.config;
+        if (writeNull) {
+            // logged (again) from now on: a write that failed before says nothing about it
+            this.#writeFailed.delete(id);
+        }
 
         this.sqlDPs[id] = {
             config: customConfig,
@@ -3072,15 +3076,30 @@ export class SqlAdapter extends Adapter {
 
     /**
      * Forget the kept rows of a datapoint whose buffer goes to the database now: if the write fails
-     * again, {@link #keepForRetry} counts them anew.
+     * again, {@link #keepForRetry} counts them anew. Until {@link #bufferWritten} they count as being retried.
      *
      * @param id the datapoint
+     * @param inFlightId the key of the buffer in `inFlight`
      */
-    #releaseKept(id: string): void {
+    #releaseKept(id: string, inFlightId: string): void {
         const kept = this.#kept.get(id);
         if (kept) {
             this.#keptTotal -= kept;
             this.#kept.delete(id);
+            this.#retrying.set(inFlightId, { id, count: kept });
+        }
+    }
+
+    /** The kept rows are written or refused: the episode for the system health of admin is over once none is left */
+    #endKeptEpisode(): void {
+        if (!this.#keptSince) {
+            return;
+        }
+        this.#recountKept();
+        if (!this.#keptTotal && !this.#retrying.size) {
+            this.#keptSince = 0;
+            this.#keptDroppedTotal = 0;
+            this.#keptError = '';
         }
     }
 
@@ -3119,6 +3138,11 @@ export class SqlAdapter extends Adapter {
     #keptDropped = 0;
     /** When the warning about kept values was logged last */
     #keptLoggedAt = 0;
+    /**
+     * Kept rows that are being written again, by the key in `inFlight`. With a database that does not answer, a
+     * retry takes until its timeout, and the rows are not safe before it is done.
+     */
+    readonly #retrying = new Map<string, { id: string; count: number }>();
     /** Since when values are kept for a retry (0: none), for the system health of admin */
     #keptSince = 0;
     /** Kept rows dropped because of the limits since {@link #keptSince} */
@@ -3153,10 +3177,16 @@ export class SqlAdapter extends Adapter {
     #healthInput(): HealthInput {
         this.#recountKept();
         let kept: HealthInput['kept'] = null;
-        if (this.#keptSince && (this.#keptTotal || this.#keptDroppedTotal)) {
+        let count = this.#keptTotal;
+        const datapoints = new Set(this.#kept.keys());
+        for (const retry of this.#retrying.values()) {
+            count += retry.count;
+            datapoints.add(retry.id);
+        }
+        if (this.#keptSince && (count || this.#keptDroppedTotal)) {
             kept = {
-                count: this.#keptTotal,
-                datapoints: this.#kept.size,
+                count,
+                datapoints: datapoints.size,
                 since: this.#keptSince,
                 dropped: this.#keptDroppedTotal,
                 error: this.#keptError,
@@ -3216,7 +3246,7 @@ export class SqlAdapter extends Adapter {
                 this.sqlDPs[id].inFlight ||= {};
                 this.sqlDPs[id].inFlight[inFlightId] = this.sqlDPs[id].list;
                 this.sqlDPs[id].list = [];
-                this.#releaseKept(id);
+                this.#releaseKept(id, inFlightId);
                 count++;
                 this.#writesInFlight++;
                 this.pushValuesIntoDB(id, this.sqlDPs[id].inFlight[inFlightId], (err, unwritten): void => {
@@ -3254,6 +3284,7 @@ export class SqlAdapter extends Adapter {
         unwritten?: InsertRow[],
     ): Error | null | undefined {
         this.#writeFinished();
+        this.#retrying.delete(inFlightId);
         if (this.sqlDPs[id]?.inFlight?.[inFlightId]) {
             delete this.sqlDPs[id].inFlight[inFlightId];
         }
@@ -3283,21 +3314,14 @@ export class SqlAdapter extends Adapter {
         } else if (err) {
             // an SQL error: the same rows would fail again, they are lost
             this.#noteWriteFailed(id, err);
+            this.#endKeptEpisode();
         } else if (this.#keptDropped) {
             // the database is back before the next warning was due: report the dropped rows now
             this.log.warn(`While the database was not reachable, ${this.#takeDroppedText()}`);
         }
         if (!err) {
             this.#writeFailed.delete(id);
-            if (this.#keptSince) {
-                // the database takes the values again: the episode is over once nothing is kept any more
-                this.#recountKept();
-                if (!this.#keptTotal) {
-                    this.#keptSince = 0;
-                    this.#keptDroppedTotal = 0;
-                    this.#keptError = '';
-                }
-            }
+            this.#endKeptEpisode();
         }
         return err;
     }
@@ -3337,7 +3361,7 @@ export class SqlAdapter extends Adapter {
             this.sqlDPs[id].inFlight ||= {};
             this.sqlDPs[id].inFlight[inFlightId] = rows;
             this.sqlDPs[id].list = [];
-            this.#releaseKept(id);
+            this.#releaseKept(id, inFlightId);
             this.#writesInFlight++;
             writes.push({ id, index: this.sqlDPs[id].index, inFlightId, rows });
         }

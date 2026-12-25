@@ -1,6 +1,7 @@
 const assert = require('node:assert');
 
-// Needs build/: like testErrors.js, it reads the module of its own and not build/main.js
+// Needs build/: the texts from the module of its own, what the adapter remembers from build/main.js with a stub
+const { createAdapter } = require('./lib/stubAdapter');
 const { healthFindings, noteQueueFull, QUEUE_FULL_RECENT } = require('../build/lib/health');
 
 const MINUTE = 60_000;
@@ -103,5 +104,101 @@ describe('Findings for the system health of admin', () => {
             findings.map(f => f.check),
             ['valuesKept', 'queueFull', 'writeFailed'],
         );
+    });
+});
+
+describe('What the adapter remembers for getHealth', () => {
+    const TS0 = 1_700_000_000_000;
+
+    /** An adapter that writes every value at once; `answers` holds the callbacks of the writes that are running */
+    function setup(...ids) {
+        const adapter = createAdapter();
+        adapter.config = { maxLength: 0, dbtype: 'mysql', writeNulls: false };
+        adapter.from = {};
+        adapter.prepareTaskCheckTypeAndDbId = (_id, _state, _isCounter, cb) => cb();
+        const answers = [];
+        adapter.pushValuesIntoDB = (_id, rows, cb) => answers.push(err => cb(err, isLost(err) ? rows : undefined));
+        for (const id of ids) {
+            adapter.sqlDPs[id] = { config: {}, type: 0, index: 1, list: [], inFlight: {} };
+        }
+        let ts = TS0;
+        /** Start the write of one value */
+        const write = id => adapter.pushValueIntoDB(id, { val: 1, ts: (ts += 1000), ack: true, q: 0 }, false);
+        /** Write one value, and the database answers this write */
+        const written = (id, err = null) => {
+            write(id);
+            answers.pop()(err);
+        };
+        const findings = () => {
+            let result;
+            adapter.sendTo = (_to, _command, answer) => (result = answer);
+            adapter.processMessage({ command: 'getHealth', from: 'system.adapter.admin.0', callback: {}, message: {} });
+            return result;
+        };
+        const checks = () => findings().map(f => (f.subject ? `${f.check} ${f.subject}` : f.check));
+        return { adapter, answers, write, written, findings, checks };
+    }
+
+    const lost = () => Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' });
+    const isLost = err => err?.code === 'ETIMEDOUT';
+
+    it('values are kept until the database takes them', () => {
+        const { written, findings, checks } = setup('a', 'b');
+        assert.deepStrictEqual(checks(), []);
+        written('a', lost());
+        written('a', lost());
+        written('b', lost());
+        assert.match(findings()[0].message.en, / 3 values of 2 datapoints .*connect ETIMEDOUT/);
+        written('a');
+        assert.match(findings()[0].message.en, / 1 values of 1 datapoints /);
+        written('b');
+        assert.deepStrictEqual(checks(), []);
+    });
+
+    it('kept values are still reported while they are being written again', () => {
+        const { answers, write, written, findings, checks } = setup('a', 'b');
+        written('a', lost());
+        written('a', lost());
+        write('a'); // no answer before the timeout of the connection
+        assert.match(findings()[0].message.en, / 2 values of 1 datapoints /);
+
+        // the write of another datapoint does not end the outage for them
+        written('b');
+        assert.match(findings()[0].message.en, / 2 values of 1 datapoints /);
+
+        answers.shift()(lost());
+        assert.match(findings()[0].message.en, / 3 values of 1 datapoints /);
+        write('a');
+        answers.shift()(null);
+        assert.deepStrictEqual(checks(), []);
+    });
+
+    it('kept values that the database refuses are reported as refused, not as kept', () => {
+        const { written, checks } = setup('a');
+        written('a', lost());
+        written('a', new Error('Data too long'));
+        assert.deepStrictEqual(checks(), ['writeFailed a']);
+    });
+
+    it('a refused value is reported until a write of the datapoint works again', () => {
+        const { written, checks } = setup('a', 'b');
+        written('a', new Error('Data too long'));
+        written('b', new Error('Data too long'));
+        written('a');
+        assert.deepStrictEqual(checks(), ['writeFailed b']);
+    });
+
+    it('a refused value is forgotten when the logging of the datapoint is enabled again', () => {
+        const { adapter, written, checks } = setup('a');
+        const obj = retention => ({ common: { custom: { 'sql.0': { enabled: true, retention } } } });
+        written('a', new Error('Data too long'));
+        // changed settings of a logged datapoint: still true
+        adapter.reInit('a', 'a', 'a', obj(1_000_000));
+        assert.deepStrictEqual(checks(), ['writeFailed a']);
+
+        delete adapter.sqlDPs.a;
+        assert.deepStrictEqual(checks(), []);
+        adapter.reInit('a', 'a', 'a', obj(1_000_000));
+        assert.deepStrictEqual(checks(), []);
     });
 });
