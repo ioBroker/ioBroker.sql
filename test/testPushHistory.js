@@ -128,7 +128,7 @@ function setupWrite() {
     // the type and the index are known: continue synchronously
     adapter.prepareTaskCheckTypeAndDbId = (_id, _state, _isCounter, cb) => cb();
     adapter.storeCached = () => {};
-    adapter.sqlDPs = { [ID]: { config: {}, type: 0, index: 1, realId: ID, ts: null, list: [], inFlight: {} } };
+    adapter.sqlDPs = { [ID]: { config: {}, type: 0, index: 1, realId: ID, list: [], inFlight: {} } };
     return adapter;
 }
 
@@ -207,6 +207,105 @@ describe('Test pushValueIntoDB: values within the same millisecond', function ()
         assert.deepStrictEqual(stored(adapter), [
             [0, 10],
             [0, 0],
+        ]);
+    });
+
+    it('late values with the same timestamp do not collide with each other', function () {
+        const adapter = setupWrite();
+        push(adapter, TS0 + 1000, 1);
+        push(adapter, TS0 + 10, 2);
+        push(adapter, TS0 + 10, 3);
+        push(adapter, TS0 + 1000, 4);
+        assert.deepStrictEqual(stored(adapter), [
+            [1000, 1],
+            [10, 2],
+            [11, 3],
+            [1001, 4],
+        ]);
+    });
+
+    it('a value with a timestamp in the future does not switch the protection off', function () {
+        const adapter = setupWrite();
+        push(adapter, TS0 + 9_000_000, 1);
+        push(adapter, TS0 + 10, 2);
+        push(adapter, TS0 + 10, 3);
+        push(adapter, TS0 + 20, 4);
+        push(adapter, TS0 + 20, 5);
+        assert.deepStrictEqual(stored(adapter), [
+            [9_000_000, 1],
+            [10, 2],
+            [11, 3],
+            [20, 4],
+            [21, 5],
+        ]);
+    });
+
+    it('a repeated import gets the same timestamps, so the database ignores it', function () {
+        const adapter = setupWrite();
+        for (let i = 0; i < 2; i++) {
+            push(adapter, TS0 + 1, 1);
+            push(adapter, TS0 + 2, 2);
+            push(adapter, TS0 + 3, 3);
+        }
+        assert.deepStrictEqual(
+            stored(adapter).map(([ts]) => ts),
+            [1, 2, 3, 1, 2, 3],
+        );
+    });
+
+    it('a value moved behind one run skips the run that follows', function () {
+        const adapter = setupWrite();
+        push(adapter, TS0 + 1, 1);
+        push(adapter, TS0, 2);
+        push(adapter, TS0, 3);
+        assert.deepStrictEqual(stored(adapter), [
+            [1, 1],
+            [0, 2],
+            [2, 3],
+        ]);
+    });
+
+    // a reset writes two markers before the value itself
+    function setupCounter() {
+        const adapter = setupWrite();
+        adapter.sqlDPs[ID].config = settings({ counter: true });
+        return adapter;
+    }
+
+    function values(adapter) {
+        return adapter.sqlDPs[ID].list
+            .filter(row => row.table !== 'ts_counter')
+            .map(row => [row.state.ts - TS0, row.state.val]);
+    }
+
+    function log(adapter, ts, val) {
+        adapter.pushHistory(ID, { val, ts, lc: ts, ack: true, q: 0, from: 'system.adapter.test.0' });
+    }
+
+    it('counter: a reset within a run does not make its values collide', function () {
+        const adapter = setupCounter();
+        for (const val of [10, 11, 12, 1, 2]) {
+            log(adapter, TS0, val);
+        }
+        assert.deepStrictEqual(values(adapter), [
+            [0, 10],
+            [1, 11],
+            [2, 12],
+            [3, 1],
+            [4, 2],
+        ]);
+        assertUniqueTs(adapter);
+    });
+
+    it('counter: a late value after a reset keeps its timestamp', function () {
+        const adapter = setupCounter();
+        log(adapter, TS0, 10);
+        log(adapter, TS0 + 1000, 1);
+        push(adapter, TS0 + 500, 7);
+        assert.deepStrictEqual(values(adapter), [
+            [0, 10],
+            [1000, 1],
+            [500, 7],
         ]);
     });
 });
