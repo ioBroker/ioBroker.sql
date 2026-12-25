@@ -236,6 +236,41 @@ const STREAM_BATCH_SIZE = 2000;
 const STANDARD_TIMEOUT = 120_000;
 /** Aggregates that PostgreSQL prepares when "pgAggregateInDatabase" is set */
 const DB_AGGREGATES = ['min', 'max', 'minmax', 'average', 'total'];
+/**
+ * How many runs are remembered per datapoint: the current one and one more, so that late values and
+ * live values do not make each other forget which timestamps are taken
+ */
+const MAX_TS_RUNS = 2;
+/**
+ * Find a free timestamp for a value. (id, ts) is the primary key, and the INSERT ignores a conflict, so
+ * a value with a timestamp that is already taken would be dropped without a message. Such a value is
+ * moved behind the run it falls into: last + 1, last + 2, ... Any other value keeps its timestamp, also
+ * one that is older than the last value.
+ *
+ * @param runs the last runs of the datapoint, the most recently used one at the end; is modified
+ * @param ts timestamp of the value
+ * @returns the timestamp to store
+ */
+function uniqueTs(runs, ts) {
+    let run;
+    // behind one run can be the start of the other one
+    for (let hit = findRun(runs, ts); hit; hit = findRun(runs, ts)) {
+        run = hit;
+        ts = run.end + 1;
+    }
+    if (run) {
+        run.end = ts;
+        runs.splice(runs.indexOf(run), 1);
+    }
+    runs.push(run || { start: ts, end: ts });
+    if (runs.length > MAX_TS_RUNS) {
+        runs.shift();
+    }
+    return ts;
+}
+function findRun(runs, ts) {
+    return runs.find(run => ts >= run.start && ts <= run.end);
+}
 function sortByTs(a, b) {
     const aTs = a.ts;
     const bTs = b.ts;
@@ -717,7 +752,7 @@ class SqlAdapter extends adapter_core_1.Adapter {
             list: this.sqlDPs[id]?.list || [],
             inFlight: this.sqlDPs[id]?.inFlight || {},
             timeout: this.sqlDPs[id]?.timeout || null,
-            ts: this.sqlDPs[id]?.ts || null,
+            tsRuns: this.sqlDPs[id]?.tsRuns,
             lastLogTime: 0,
             relogTimeout: null,
             realId: realId,
@@ -2474,12 +2509,10 @@ class SqlAdapter extends adapter_core_1.Adapter {
                 return cb?.(err);
             }
             const type = this.sqlDPs[id].type;
-            // increase timestamp if last is the same
-            if (!isCounter && this.sqlDPs[id].ts && state.ts === this.sqlDPs[id].ts) {
-                state.ts++;
+            // The markers in ts_counter keep their timestamp, and they do not take one in the table of the values
+            if (!isCounter) {
+                state.ts = uniqueTs((this.sqlDPs[id].tsRuns ||= []), state.ts);
             }
-            // remember last timestamp
-            this.sqlDPs[id].ts = state.ts;
             // if it was not deleted in this time
             this.sqlDPs[id].list ||= [];
             this.sqlDPs[id].list.push({
