@@ -2162,6 +2162,11 @@ class SqlAdapter extends adapter_core_1.Adapter {
         });
     }
     checkRetention(id) {
+        // The last write of the stop also gets here. The pool is closed right after it, so the deletes would
+        // only fail with "No database connection". The first write after the start checks the retention anyway.
+        if (this.finished) {
+            return;
+        }
         if (this.sqlDPs[id]?.config?.retention) {
             const dt = Date.now();
             // check every 6 hours
