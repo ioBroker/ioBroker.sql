@@ -713,6 +713,8 @@ cd src-admin && npm start   # development server on http://localhost:4173
 
 ## Changelog
 ### **WORK IN PROGRESS**
+* (@GermanBluefox) Reports to the system health of admin 8.4: values kept in memory because the database does not take them, requests refused by the full queue, and datapoints whose values the database refuses
+* (@ticaki) Three or more values of one datapoint within the same millisecond each get their own timestamp; before, every second one collided with an earlier value and was dropped by the database. A late value keeps its timestamp, unless that is already taken as well
 * (@Schimi1983) Every message is answered: also an unknown command, a list in `storeState` with an empty entry and a failed connection test. `getHistory` with the ID `*`, `enableHistory` and `disableHistory` report the reason of an error. `getDpOverview` writes its results to the log only with log level debug
 * (@Schimi1983) *Log changes only*: a relog interval of more than 24.8 days no longer floods the database, it is limited to 24.8 days now. A change of the object (e.g. its name) no longer writes the unchanged value again
 * (@Schimi1983) Text datapoints: the first value after a start and values from `storeState` are stored as they are. Before, `1.10` was stored as `1.1` and an empty text as `NaN`
