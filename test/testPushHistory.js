@@ -84,6 +84,160 @@ describe('Test pushHistory: changes only + relog + block time (#587)', function 
     });
 });
 
+describe('Test pushHistory: texts', function () {
+    /** The values that reach the write queue; `dp` is what is known about the datapoint */
+    function stored(dp, values) {
+        const adapter = createAdapter();
+        const result = [];
+        adapter.pushValueIntoDB = (_id, state) => result.push(state.val);
+        adapter.sqlDPs = { [ID]: { config: settings(), realId: ID, list: [], inFlight: {}, ...dp } };
+        values.forEach((val, i) => adapter.pushHistory(ID, value(val, i * 1000)));
+        return result;
+    }
+
+    it('the first value after a start is stored as it is when the database knows the datapoint as text', function () {
+        // the type is only set with the first value, dbType is read at the start
+        assert.deepStrictEqual(stored({ dbType: 1 }, ['1.10']), ['1.10']);
+        assert.deepStrictEqual(stored({ dbType: 1 }, ['007', '', ' ', 'true']), ['007', '', ' ', 'true']);
+    });
+
+    it('numbers and booleans are read from a text as before', function () {
+        assert.deepStrictEqual(stored({ dbType: 0 }, ['1.10', '7', '']), [1.1, 7, NaN]);
+        assert.deepStrictEqual(stored({ dbType: 2 }, ['1', 'true', 'false']), [1, true, false]);
+        const number = { dbType: 0, type: 0, config: settings({ storageType: 'Number' }) };
+        // "abc" is no number and not stored, NaN becomes NULL
+        assert.deepStrictEqual(stored(number, ['1.10', '', 'abc']), [1.1, NaN]);
+        const boolean = { dbType: 2, type: 2, config: settings({ storageType: 'Boolean' }) };
+        assert.deepStrictEqual(stored(boolean, ['1', '0', '', ' ', 'true', 'false']), [
+            true,
+            false,
+            false,
+            false,
+            true,
+            false,
+        ]);
+    });
+
+    it('storeState into a datapoint without settings uses the stored type', function () {
+        const adapter = createAdapter();
+        let pushed;
+        adapter.pushValueIntoDB = (_id, state) => (pushed = state.val);
+        adapter.sqlDPs = { [ID]: { realId: ID, type: 1, dbType: 1 } };
+        adapter.pushHelper(ID, value('1.10', 0));
+        assert.strictEqual(pushed, '1.10');
+    });
+});
+
+describe('Test a change of the object', function () {
+    const object = (custom, name = 'Power') => ({
+        common: { name, type: 'number', custom: { 'sql.0': { enabled: true, changesOnly: true, ...custom } } },
+    });
+
+    function setup(custom) {
+        const adapter = createAdapter();
+        adapter.config = { changesRelogInterval: 0, changesMinDelta: 0, blockTime: 0, debounceTime: 0, retention: 0 };
+        adapter.reInit(ID, ID, ID, object(custom));
+        const dp = adapter.sqlDPs[ID];
+        dp.lastLogTime = T0;
+        // the first value starts the detection of the type
+        adapter.getForeignObject = (_id, cb) => cb(null, object());
+        adapter.tasksReadType.push({ id: ID, state: value(1, 0) });
+        adapter.processReadTypes();
+        return { adapter, dp };
+    }
+
+    it('keeps the datapoint as it is when its settings are the same', function () {
+        const { adapter, dp } = setup({});
+        assert.strictEqual(dp.config.storageType, 'Number', 'precondition: the type was detected');
+        adapter.reInit(ID, ID, ID, object({}, 'Power of the oven'));
+        assert.strictEqual(adapter.sqlDPs[ID], dp);
+        assert.strictEqual(dp.lastLogTime, T0);
+    });
+
+    it('takes changed settings, also of the storage type', function () {
+        for (const change of [{ blockTime: 5 }, { storageType: 'String' }, { changesOnly: false }]) {
+            const { adapter, dp } = setup({});
+            adapter.reInit(ID, ID, ID, object(change));
+            assert.notStrictEqual(adapter.sqlDPs[ID], dp, JSON.stringify(change));
+        }
+        // back from a chosen storage type to "automatic"
+        const { adapter, dp } = setup({ storageType: 'Number' });
+        adapter.reInit(ID, ID, ID, object({}));
+        assert.notStrictEqual(adapter.sqlDPs[ID], dp);
+        assert.strictEqual(adapter.sqlDPs[ID].config.storageType, false);
+    });
+});
+
+describe('Test a datapoint that is disabled while the adapter still works on it', function () {
+    function setup(dp) {
+        const adapter = createAdapter();
+        adapter.sqlDPs = { [ID]: { config: settings(), realId: ID, list: [], inFlight: {}, ...dp } };
+        adapter.sqlFuncs = { getIdUpdate: () => 'UPDATE' };
+        return adapter;
+    }
+    /** Look up the type for one value; the answer of the lookup */
+    const lookup = adapter =>
+        new Promise(resolve => {
+            adapter.tasksReadType.push({ id: ID, state: value(1, 0), cb: resolve });
+            adapter.processReadTypes();
+        });
+
+    it('while its type is read from the object', async function () {
+        const adapter = setup();
+        adapter.getForeignObject = (_id, cb) => {
+            delete adapter.sqlDPs[ID];
+            cb(null, { common: { type: 'number' } });
+        };
+        assert.match(String(await lookup(adapter)), /not enabled anymore/);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.strictEqual(adapter.tasksReadType.length, 0, 'the next lookup can start');
+    });
+
+    it('while its type is written to the database', async function () {
+        const adapter = setup({ index: 1, dbType: 0, config: settings({ storageType: 'String' }) });
+        adapter.returnClientToPool = () => {};
+        adapter.borrowClientFromPool = cb =>
+            cb(null, {
+                execute: (_query, done) => {
+                    delete adapter.sqlDPs[ID];
+                    done(null);
+                },
+            });
+        assert.match(String(await lookup(adapter)), /not enabled anymore/);
+    });
+
+    it('new settings while its type is read are not overwritten with the detected type', async function () {
+        const adapter = setup();
+        adapter.getForeignObject = (_id, cb) => {
+            adapter.sqlDPs[ID] = { ...adapter.sqlDPs[ID], config: settings({ storageType: 'String' }) };
+            cb(null, { common: { type: 'number' } });
+        };
+        assert.strictEqual(await lookup(adapter), undefined);
+        assert.strictEqual(adapter.sqlDPs[ID].config.storageType, 'String');
+        assert.strictEqual(adapter.sqlDPs[ID].type, 1);
+    });
+
+    it('while its start value waits', async function () {
+        const adapter = setup();
+        const pushed = [];
+        adapter.pushHistory = id => pushed.push(id);
+        adapter.tasksStart.push({ id: 'test.0.gone', now: T0 }, { id: ID, now: T0 });
+        adapter.processStartValues();
+        await new Promise(resolve => setTimeout(resolve, 20));
+        assert.deepStrictEqual(pushed, [ID]);
+    });
+
+    it('while the value for the relog is read', function () {
+        const adapter = setup();
+        adapter.getForeignState = (_id, cb) => {
+            delete adapter.sqlDPs[ID];
+            cb(null, value(1, 0));
+        };
+        adapter.reLogHelper(ID);
+        assert.deepStrictEqual(adapter.sqlDPs, {});
+    });
+});
+
 describe('Test pushHistory: counter while the type is still unknown (#587)', function () {
     it('a value before the type is known is no mismatch, the reset is still detected', function () {
         const { adapter, written, markers } = setup(settings({ counter: true }), undefined);

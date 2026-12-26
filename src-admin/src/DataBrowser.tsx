@@ -358,6 +358,8 @@ export default class DataBrowser extends ConfigGeneric<ConfigGenericProps, DataB
 
     /** set to stop a running export: on cancel, on leaving the tab */
     private exportCancelled = false;
+    /** Number of the last request of `loadRows`; the answer of an older one is ignored */
+    private rowsRequest = 0;
 
     componentWillUnmount(): void {
         this.exportCancelled = true;
@@ -437,6 +439,9 @@ export default class DataBrowser extends ConfigGeneric<ConfigGenericProps, DataB
         if (!point) {
             return;
         }
+        // The databases answer in parallel: counting a big datapoint takes seconds, and its rows arrived after
+        // the ones of the datapoint (page, sort order, time range) selected in the meantime and replaced them.
+        const request = ++this.rowsRequest;
         // the updater sees the error the save just set, even if React has not applied it yet
         this.setState(prev => ({ loadingRows: true, errorText: keepError ? prev.errorText : '' }));
         try {
@@ -448,6 +453,9 @@ export default class DataBrowser extends ConfigGeneric<ConfigGenericProps, DataB
                 offset: this.state.page * this.state.rowsPerPage,
                 sort: this.state.sort,
             });
+            if (request !== this.rowsRequest) {
+                return;
+            }
             this.setState({
                 rows: result?.result || [],
                 total: result?.total || 0,
@@ -455,6 +463,9 @@ export default class DataBrowser extends ConfigGeneric<ConfigGenericProps, DataB
                 loadingRows: false,
             });
         } catch (e: any) {
+            if (request !== this.rowsRequest) {
+                return;
+            }
             this.setState({ rows: [], total: 0, loadingRows: false, errorText: e.message });
         }
     }
@@ -517,7 +528,6 @@ export default class DataBrowser extends ConfigGeneric<ConfigGenericProps, DataB
         this.setState({ loadingRows: true });
         try {
             if (entries.length === 1) {
-                // the single call reports errors back, the array call does not
                 await this.sendToInstance('delete', { id: point.id, ts: entries[0] });
             } else {
                 await this.sendToInstance(

@@ -8,6 +8,8 @@ const path = require('node:path');
 // run in CI while its predecessor, which drove SqlAdapter.prototype.processMessage directly, could
 // not. See https://github.com/ioBroker/ioBroker.sql/issues/527
 const { guardUninitialized, COMMANDS_REQUIRING_DB } = require('../build/lib/messages');
+const { SQLite3Client } = require('../build/lib/sqlite3-client');
+const { createAdapter } = require('./lib/stubAdapter');
 
 // Every command the adapter answers out of the database.
 const DB_COMMANDS = [
@@ -80,5 +82,132 @@ describe('Test processMessage wiring', function () {
         const dispatch = main.indexOf("msg.command === 'features'");
         assert.notStrictEqual(dispatch, -1, 'precondition: the command dispatch is recognizable');
         assert.ok(guard < dispatch, 'the guard has to run before the first command is dispatched');
+    });
+});
+
+// With a stubbed adapter-core (see lib/stubAdapter.js) the handlers themselves can be called.
+describe('Test every message is answered', function () {
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+    function setup() {
+        const adapter = createAdapter();
+        adapter.config = { dbname: 'iobroker', dbtype: 'sqlite', maxConnections: 1 };
+        adapter.sqlFuncs = { getHistory: () => 'SELECT 1;' };
+        adapter.setConnected = () => {};
+        adapter.setTimeout = (cb, ms) => setTimeout(cb, ms);
+        adapter.clearTimeout = timer => clearTimeout(timer);
+        const answers = [];
+        // over the message bus only JSON arrives
+        adapter.sendTo = (_to, _command, answer, callback) =>
+            answers.push({ callback, answer: JSON.parse(JSON.stringify(answer)) });
+        const send = (command, message, callback = { id: 1 }) =>
+            adapter.processMessage({ from: 'system.adapter.admin.0', command, message, callback });
+        return { adapter, answers, send };
+    }
+
+    it('an unknown command gets an error, unless nobody waits for an answer', function () {
+        const { answers, send } = setup();
+        send('getHistorry', {});
+        assert.deepStrictEqual(answers, [{ callback: { id: 1 }, answer: { error: 'Unknown command: getHistorry' } }]);
+        send('getHistorry', {}, null);
+        assert.strictEqual(answers.length, 1);
+    });
+
+    it('storeState with an empty entry stores the others and reports it', async function () {
+        const { adapter, answers, send } = setup();
+        const stored = [];
+        adapter.pushHelper = (id, state, cb) => {
+            stored.push([id, state.val]);
+            cb();
+        };
+        adapter.sqlDPs.a = { config: {}, type: 0 };
+        send('storeState', [{ id: 'a', state: { val: 1, ts: 1 } }, null, { id: 'a', state: { val: 2, ts: 2 } }]);
+        await wait(10);
+        assert.deepStrictEqual(stored, [
+            ['a', 1],
+            ['a', 2],
+        ]);
+        assert.strictEqual(answers.length, 1);
+        assert.strictEqual(answers[0].answer.successCount, 2);
+        assert.strictEqual(answers[0].answer.errors.length, 1);
+    });
+
+    it('a connection test that throws before the connect is answered', async function () {
+        const { answers, send } = setup();
+        send('test', { config: 'abc' });
+        send('test', { config: { dbtype: 'sqlite', fileName: 5 } });
+        await wait(10);
+        assert.strictEqual(answers.length, 2);
+        assert.ok(answers.every(({ answer }) => typeof answer.error === 'string' && answer.error));
+    });
+
+    it('two connection tests at the same time get one answer each, their own', async function () {
+        const { connect, execute, disconnect } = SQLite3Client.prototype;
+        const isSlow = client => client.options.fileName === '/slow.db';
+        SQLite3Client.prototype.connect = function (cb) {
+            setTimeout(cb, isSlow(this) ? 60 : 20);
+        };
+        // the connect works and the statement fails: that is the result the shared timer swallowed
+        SQLite3Client.prototype.execute = function (_sql, cb) {
+            cb(isSlow(this) ? new Error('cannot read /slow.db') : null, []);
+        };
+        SQLite3Client.prototype.disconnect = () => {};
+        try {
+            const { answers, send } = setup();
+            send('test', { config: { dbtype: 'sqlite', fileName: '/slow.db' } }, { id: 'slow' });
+            send('test', { config: { dbtype: 'sqlite', fileName: '/fast.db' } }, { id: 'fast' });
+            await wait(120);
+            assert.deepStrictEqual(answers, [
+                { callback: { id: 'fast' }, answer: { error: null } },
+                { callback: { id: 'slow' }, answer: { error: 'cannot read /slow.db' } },
+            ]);
+        } finally {
+            Object.assign(SQLite3Client.prototype, { connect, execute, disconnect });
+        }
+    });
+
+    it('a connection test that times out is answered once', async function () {
+        const { connect } = SQLite3Client.prototype;
+        SQLite3Client.prototype.connect = cb => setTimeout(() => cb(new Error('too late')), 40);
+        try {
+            const { adapter, answers, send } = setup();
+            adapter.setTimeout = cb => setTimeout(cb, 10);
+            send('test', { config: { dbtype: 'sqlite', fileName: '/a.db' } });
+            await wait(80);
+            assert.deepStrictEqual(
+                answers.map(a => a.answer),
+                [{ error: 'connect timeout' }],
+            );
+        } finally {
+            SQLite3Client.prototype.connect = connect;
+        }
+    });
+
+    it('getHistory of all IDs reports a database error, and keeps the rows that could be read', function () {
+        const { adapter, answers, send } = setup();
+        const options = { start: 1000, end: 2000, aggregate: 'none' };
+        // no connection: every table fails
+        send('getHistory', { id: '*', options });
+        assert.strictEqual(answers.length, 1);
+        assert.match(answers[0].answer.error, /No database connection/);
+
+        adapter.getDataFromDB = (table, _options, cb) =>
+            table === 'ts_number' ? cb(null, [{ ts: 1500, val: 1 }]) : cb(new Error('no such table'));
+        send('getHistory', { id: '*', options });
+        assert.strictEqual(answers.length, 2);
+        assert.strictEqual(answers[1].answer.error, undefined);
+        assert.ok(answers[1].answer.result.some(row => row.ts === 1500 && row.val === 1));
+        assert.ok(adapter.logs.some(line => line.startsWith('warn:') && line.includes('no such table')));
+    });
+
+    it('enableHistory and disableHistory send the reason of an error as text', function () {
+        const { adapter, answers, send } = setup();
+        adapter.extendForeignObject = (_id, _obj, cb) => cb(new Error('permission denied'));
+        send('enableHistory', { id: 'a.0.b' });
+        send('disableHistory', { id: 'a.0.b' });
+        assert.deepStrictEqual(
+            answers.map(a => a.answer),
+            [{ error: 'permission denied' }, { error: 'permission denied' }],
+        );
     });
 });

@@ -235,3 +235,58 @@ describe('Test the inserts use a limited number of connections (#587)', function
         });
     });
 });
+
+describe('Test a stop while the database connection is being opened', function () {
+    // In compact mode the process goes on after the stop: whatever is started then stays for ever.
+    function connecting(callback) {
+        const factory = fakeFactory(20);
+        const adapter = createAdapter();
+        const connected = [];
+        adapter.setState = (_id, value) => {
+            connected.push(value);
+            return Promise.resolve();
+        };
+        adapter.config = { dbname: 'iobroker', dbtype: 'sqlite', maxConnections: 1 };
+        adapter.sqlFuncs = { init: () => ['CREATE 1', 'CREATE 2'], getIdSelect: () => '', getFromSelect: () => '' };
+        adapter.clientPool = new SQLClientPool({}, {}, factory);
+        adapter.clientPool.open({ max_idle: 1 }, err => assert.ifError(err));
+        adapter.connect(callback);
+        return { adapter, factory, connected };
+    }
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+    it('a connect that succeeds after the stop is closed again, and the start does not go on', async function () {
+        let started = false;
+        const { adapter, factory, connected } = connecting(() => (started = true));
+        let stopped = false;
+        adapter.finish(() => (stopped = true));
+        assert.ok(stopped);
+        await wait(80);
+        assert.strictEqual(factory.maxOpen, 1, 'precondition: the connect went through');
+        assert.strictEqual(factory.open, 0, 'the connection is closed');
+        assert.strictEqual(started, false);
+        assert.strictEqual(adapter.clientPool, null);
+        assert.strictEqual(adapter.reconnectTimeout, null);
+        assert.strictEqual(connected.at(-1), false, 'info.connection');
+    });
+
+    it('a connect that fails after the stop is not tried again', async function () {
+        const { adapter, factory } = connecting(() => {});
+        factory.down = true;
+        adapter.finish(() => {});
+        await wait(80);
+        assert.strictEqual(factory.connects, 1);
+        assert.strictEqual(adapter.reconnectTimeout, null);
+        // the retry that main() or an earlier timer still starts
+        adapter.connect(() => assert.fail('must not connect'));
+        assert.strictEqual(adapter.clientPool, null);
+    });
+
+    it('without a stop the start goes on', async function () {
+        let adapter, connected;
+        // no fixed wait: the timers of the fake driver take much longer on Windows
+        await new Promise(resolve => ({ adapter, connected } = connecting(resolve)));
+        assert.strictEqual(connected.at(-1), true);
+        adapter.clientPool.close();
+    });
+});

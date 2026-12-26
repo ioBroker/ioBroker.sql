@@ -38,9 +38,10 @@ exception — it requires `build/lib/errors.js`.
 ### Tests
 
 `npm test` runs `mocha --exit` over the whole `test/` directory, which requires MySQL, PostgreSQL **and** MSSQL
-to be reachable — not usually what you want locally. Run individual files instead:
+to be reachable — not usually what you want locally. Run the unit tests or individual files instead:
 
 ```bash
+npm run test:unit                      # every test file that needs neither a database nor js-controller, needs build/
 npx mocha test/testSQLite.js --exit    # no external DB needed
 npx mocha test/testCommons.js --exit   # pure unit tests of @iobroker/aggregate
 npx mocha test/testIntegral.js --exit  # pure unit tests of integral aggregation
@@ -58,8 +59,11 @@ SQL_USER=iobroker SQL_PASS=iobroker npx mocha 'test/testMySQL*.js' --exit   # e.
   final assertion in each file queries `iobroker.datapoints` by name. They only ever add datapoints and
   rows (the suite issues no `delete`/`deleteAll`/`destroy`, and `retention()` is scoped to one datapoint
   index), but do not point them at a server holding history you care about.
-- The `test*.js` files (except `testCommons`/`testIntegral`/`testDockerCompose`/`testPackageFiles`) are
-  **integration tests**:
+- `test:unit` takes every `test/test*.js` except the ones that start with `testMySQL`, `testPostgreSQL`,
+  `testMSSQL` or `testSQLite`; CI runs it, so a new unit test needs no entry in the workflow, and a new
+  database test needs one of these names. To test methods of the adapter, load it with
+  `test/lib/stubAdapter.js`, never `build/main.js` directly (adapter-core exits the process).
+- The database tests are **integration tests**:
   `test/lib/setup.js` installs a real js-controller into `tmp/`, starts it, and drives the adapter over the
   message bus. The first run downloads js-controller and can take minutes (600 s mocha timeout).
 - `test/lib/testcases.js` holds the shared assertion suite; each DB file calls

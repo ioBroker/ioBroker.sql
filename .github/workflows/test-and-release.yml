@@ -40,6 +40,11 @@ jobs:
                   install-command: 'npm run npm'
                   lint: true
 
+            # Only the release builds the data browser otherwise, so an update of its packages that breaks the
+            # build would be noticed there
+            - name: Build the admin component
+              run: npm run build:admin
+
     # Runs adapter tests on all supported node versions and OSes
     adapter-tests-mysql:
         if: contains(github.event.head_commit.message, '[skip ci]') == false
@@ -215,12 +220,13 @@ jobs:
 
             # These need neither a database nor js-controller, so run them first: they fail in
             # milliseconds instead of after the SQLite integration test.
-            # The list is explicit rather than a glob, so a new unit test file has to be added here
-            # or it never runs in CI. It must not import `build/main.js` either: that pulls in
-            # @iobroker/adapter-core, which calls process.exit(10) when js-controller cannot be
-            # resolved, and js-controller is not a dependency of this repository.
+            # Every test file except testMySQL*, testPostgreSQL*, testMSSQL* and testSQLite*, so a new unit
+            # test runs without being added here, and a new database test needs one of these names. A unit
+            # test must not import `build/main.js` itself: that pulls in @iobroker/adapter-core, which calls
+            # process.exit(10) when js-controller cannot be resolved, and js-controller is not a dependency
+            # of this repository. `test/lib/stubAdapter.js` loads it with a stub instead.
             - name: Run unit tests
-              run: node node_modules/mocha/bin/mocha test/testCommons.js test/testIntegral.js test/testDockerCompose.js test/testErrors.js test/testHealth.js test/testSqlClient.js test/testConnectionOptions.js test/testMessageGuard.js test/testMessageValidation.js test/testStatistics.js test/testInsertStatements.js test/testPoolLimits.js test/testPushHistory.js test/testValues.js test/testPassword.js test/testCredentials.js test/testStreamedAggregation.js test/testPackageFiles.js --exit
+              run: npm run test:unit
 
             - name: Run SQLite tests
               run: node node_modules/mocha/bin/mocha test/testSQLite.js --exit

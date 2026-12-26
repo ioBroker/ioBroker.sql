@@ -9,6 +9,8 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.isSameValue = isSameValue;
 exports.parseLimit = parseLimit;
+exports.parseRelogInterval = parseRelogInterval;
+exports.textToNumber = textToNumber;
 exports.toBool = toBool;
 /**
  * Whether a new value is the same as the one that was stored last.
@@ -63,6 +65,37 @@ function parseLimit(value) {
     // a decimal comma from `enableHistory` via sendTo, which the admin validation does not check
     const limit = typeof value === 'number' ? value : parseFloat(String(value).replace(',', '.'));
     return Number.isFinite(limit) ? limit : null;
+}
+/** The longest delay of a timer (2^31 - 1 ms) in full seconds, about 24.8 days */
+const MAX_TIMER_SECONDS = 2_147_483;
+/**
+ * Parses the relog interval of "log changes only".
+ *
+ * The interval is used as the delay of a timer. A timer cannot wait longer than 2^31 - 1 ms: Node.js then
+ * fires it after 1 ms instead, and a relog interval of 30 days wrote the value about 1000 times a second.
+ *
+ * @param value the configured interval in seconds, a number or the text from the admin input
+ * @returns the interval in seconds, 0 = no relog
+ */
+function parseRelogInterval(value) {
+    return Math.min(Math.max(parseInt(String(value), 10) || 0, 0), MAX_TIMER_SECONDS);
+}
+/**
+ * The number a text stands for, or the text itself.
+ *
+ * In a datapoint that stores texts, "007" and "1.10" have to stay what they are. An empty text counts as
+ * finite, but parses to NaN. A number column stores that as NULL, a gap in the chart. As long as the type
+ * is not known, the datapoint can still turn out to store texts, and there it was the text "NaN".
+ *
+ * @param text the value of the state
+ * @param type the data type of the datapoint (0 = number, 1 = string, 2 = boolean), if it is known
+ */
+function textToNumber(text, type) {
+    if (type === 1 || !Number.isFinite(Number(text))) {
+        return text;
+    }
+    const typeUnknown = type === null || type === undefined;
+    return typeUnknown && !text.trim() ? text : parseFloat(text);
 }
 /** Texts that are stored as `true` or `false` in `ts_bool`; compared trimmed and in lower case */
 const TRUE_TEXTS = ['true', 'on', 'yes', '1'];
