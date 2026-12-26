@@ -93,4 +93,22 @@ describe('docker-compose.yaml', function () {
             'all services must be enabled when the user enabled docker',
         );
     });
+
+    it('publishes the ports on which the services listen in their containers', function () {
+        const configs = renderWith({
+            dockerMysql: { enabled: true, port: 3307 },
+            dockerPhpMyAdmin: { enabled: true, port: 8088, bind: '0.0.0.0' },
+        });
+        if (!configs) {
+            return this.skip();
+        }
+
+        const portsOf = name =>
+            configs
+                .find(config => config.name.endsWith(name))
+                .ports.map(({ hostIP, hostPort, containerPort }) => [hostIP, Number(hostPort), Number(containerPort)]);
+        assert.deepStrictEqual(portsOf('mysql'), [['127.0.0.1', 3307, 3306]]);
+        // the image is based on Apache, port 80; 8080 is only the default port on the host
+        assert.deepStrictEqual(portsOf('phpmyadmin'), [['0.0.0.0', 8088, 80]]);
+    });
 });

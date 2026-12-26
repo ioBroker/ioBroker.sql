@@ -2,7 +2,7 @@ const assert = require('node:assert');
 
 // From its own module, never from build/main: that pulls in @iobroker/adapter-core, which calls
 // process.exit(10) when js-controller cannot be resolved.
-const { isSameValue, parseLimit } = require('../build/lib/values');
+const { isSameValue, parseLimit, parseRelogInterval, textToNumber } = require('../build/lib/values');
 
 describe('Test isSameValue', function () {
     it('treats equal primitives as unchanged', function () {
@@ -180,5 +180,46 @@ describe('Test pickRowByName (#588)', function () {
         assert.strictEqual(pickRowByName([], 'alias.0.Licht'), undefined);
         assert.strictEqual(pickRowByName(undefined, 'alias.0.Licht'), undefined);
         assert.strictEqual(pickRowByName(null, 'alias.0.Licht'), undefined);
+    });
+});
+
+describe('Test parseRelogInterval', function () {
+    it('reads seconds from a number or a text, 0 without a usable value', function () {
+        assert.strictEqual(parseRelogInterval(60), 60);
+        assert.strictEqual(parseRelogInterval('3600'), 3600);
+        for (const value of [0, '0', '', 'abc', null, undefined, NaN, -5]) {
+            assert.strictEqual(parseRelogInterval(value), 0, `value ${value}`);
+        }
+    });
+
+    it('never exceeds what a timer can wait', function () {
+        for (const value of [2_147_484, 2_592_000, '86400000']) {
+            assert.strictEqual(parseRelogInterval(value), 2_147_483);
+        }
+        assert.ok(parseRelogInterval(1e9) * 1000 <= 2 ** 31 - 1);
+    });
+});
+
+describe('Test textToNumber', function () {
+    it('keeps every text of a datapoint that stores texts', function () {
+        for (const text of ['007', '1.10', '', ' ', 'abc']) {
+            assert.strictEqual(textToNumber(text, 1), text);
+        }
+    });
+
+    it('converts numbers for every other datapoint, also while the type is not known', function () {
+        for (const type of [0, 2, undefined, null]) {
+            assert.strictEqual(textToNumber('1.10', type), 1.1);
+            assert.strictEqual(textToNumber(' 7 ', type), 7);
+            assert.strictEqual(textToNumber('12 kWh', type), '12 kWh');
+            assert.strictEqual(textToNumber('true', type), 'true');
+        }
+    });
+
+    it('an empty text is no value for a number, but stays a text while the type is not known', function () {
+        // NaN is stored as NULL in a number column
+        assert.ok(Number.isNaN(textToNumber('', 0)));
+        assert.strictEqual(textToNumber('', undefined), '');
+        assert.strictEqual(textToNumber(' ', undefined), ' ');
     });
 });

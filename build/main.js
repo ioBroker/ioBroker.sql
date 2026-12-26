@@ -292,7 +292,6 @@ class SqlAdapter extends adapter_core_1.Adapter {
     subscribeAll = false;
     clientPool = null;
     reconnectTimeout = null;
-    testConnectTimeout = null;
     dpOverviewTimeout = null;
     bufferChecker = null;
     /** Writes the buffers of all datapoints every `pgWriteWindow` ms (#516) */
@@ -609,6 +608,10 @@ class SqlAdapter extends adapter_core_1.Adapter {
                 }
             }
         }
+        else if (client) {
+            // the pool was closed while this connection was in use: nobody else closes it
+            client.disconnect();
+        }
     }
     normalizeCustomConfig(customConfig) {
         // maxLength
@@ -710,7 +713,7 @@ class SqlAdapter extends adapter_core_1.Adapter {
         }
         // changesRelogInterval
         if (customConfig.changesRelogInterval || customConfig.changesRelogInterval === 0) {
-            customConfig.changesRelogInterval = parseInt(customConfig.changesRelogInterval, 10) || 0;
+            customConfig.changesRelogInterval = (0, values_1.parseRelogInterval)(customConfig.changesRelogInterval);
         }
         else {
             customConfig.changesRelogInterval = this.config.changesRelogInterval;
@@ -734,7 +737,12 @@ class SqlAdapter extends adapter_core_1.Adapter {
     }
     reInit(id, realId, formerAliasId, obj) {
         const customConfig = this.normalizeCustomConfig(obj.common.custom?.[this.namespace]);
-        if (this.sqlDPs[formerAliasId]?.config && isEqual(customConfig, this.sqlDPs[formerAliasId].config)) {
+        const former = this.sqlDPs[formerAliasId];
+        // The detected type replaces the setting "automatic". Comparing with it made every change of the object
+        // (name, room, ...) a new configuration: the datapoint started anew, and "changes only" wrote the same
+        // value once more.
+        const formerConfig = former?.storageTypeDetected ? { ...former.config, storageType: false } : former?.config;
+        if (formerConfig && isEqual(customConfig, formerConfig)) {
             if (obj.common.custom?.[this.namespace].enableDebugLogs) {
                 this.log.debug(`Object ${id} unchanged. Ignore`);
             }
@@ -772,6 +780,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
         this.log.info(`enabled logging of ${id}, Alias=${id !== realId}, WriteNulls=${writeNull}`);
     }
     setConnected(isConnected) {
+        if (isConnected && this.finished) {
+            return; // a connect that was still running when the instance was stopped
+        }
         if (this.sqlConnected !== isConnected) {
             this.sqlConnected = isConnected;
             void this.setState('info.connection', this.sqlConnected, true);
@@ -818,6 +829,11 @@ class SqlAdapter extends adapter_core_1.Adapter {
         this.connectionErrorCount = 0;
     }
     connect(callback) {
+        if (this.finished) {
+            // Stopped while a connect was still running. In compact mode the process goes on, and so did the
+            // reconnects of the stopped instance.
+            return;
+        }
         if (this.reconnectTimeout) {
             clearTimeout(this.reconnectTimeout);
             this.reconnectTimeout = null;
@@ -1007,6 +1023,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
             }
         }
         this.allScripts(this.sqlFuncs.init(this.config.dbname, this.config.doNotCreateDatabase), 0, err => {
+            if (this.finished) {
+                return;
+            }
             if (err) {
                 //this.log.error(err);
                 this.reconnectTimeout && clearTimeout(this.reconnectTimeout);
@@ -1112,6 +1131,17 @@ class SqlAdapter extends adapter_core_1.Adapter {
         else if (config.dbtype === 'sqlite') {
             sqLiteOptions = { fileName: this.getSqlLiteDir(config.fileName) };
         }
+        // Of this test only: two tests can run at the same time (two browser windows), and with a shared timer
+        // the first result cancelled the timeout of the second one, whose own result was then never sent.
+        let timeout;
+        let answered = false;
+        const answer = (error) => {
+            this.clearTimeout(timeout);
+            if (!answered) {
+                answered = true;
+                this.sendTo(msg.from, msg.command, { error }, msg.callback);
+            }
+        };
         try {
             let client;
             if (config.dbtype === 'postgresql' && postgreSQLOptions) {
@@ -1131,17 +1161,10 @@ class SqlAdapter extends adapter_core_1.Adapter {
                 return;
             }
             client.on?.('error', (err) => this.log.warn(`SQL client error: ${(0, errors_1.formatError)(err)}`));
-            this.testConnectTimeout = setTimeout(() => {
-                this.testConnectTimeout = null;
-                this.sendTo(msg.from, msg.command, { error: 'connect timeout' }, msg.callback);
-            }, 5000);
+            timeout = this.setTimeout(() => answer('connect timeout'), 5000);
             const err = await new Promise(resolve => client.connect((err) => {
                 if (err) {
-                    if (this.testConnectTimeout) {
-                        clearTimeout(this.testConnectTimeout);
-                        this.testConnectTimeout = null;
-                    }
-                    this.sendTo(msg.from, msg.command, { error: (0, errors_1.formatError)(err) }, msg.callback);
+                    resolve(err);
                     return;
                 }
                 client.execute('SELECT 2 + 3 AS x', (err /* , rows, fields */) => {
@@ -1149,19 +1172,10 @@ class SqlAdapter extends adapter_core_1.Adapter {
                     resolve(err);
                 });
             }));
-            if (this.testConnectTimeout) {
-                clearTimeout(this.testConnectTimeout);
-                this.testConnectTimeout = null;
-                this.sendTo(msg.from, msg.command, { error: err ? (0, errors_1.formatError)(err) : null }, msg.callback);
-                return;
-            }
+            answer(err ? (0, errors_1.formatError)(err) : null);
         }
         catch (ex) {
-            if (this.testConnectTimeout) {
-                clearTimeout(this.testConnectTimeout);
-                this.testConnectTimeout = null;
-            }
-            this.sendTo(msg.from, msg.command, { error: ex.toString() }, msg.callback);
+            answer((0, errors_1.formatError)(ex));
         }
     }
     destroyDB(msg) {
@@ -1470,10 +1484,6 @@ class SqlAdapter extends adapter_core_1.Adapter {
             clearTimeout(this.reconnectTimeout);
             this.reconnectTimeout = null;
         }
-        if (this.testConnectTimeout) {
-            clearTimeout(this.testConnectTimeout);
-            this.testConnectTimeout = null;
-        }
         if (this.dpOverviewTimeout) {
             clearTimeout(this.dpOverviewTimeout);
             this.dpOverviewTimeout = null;
@@ -1582,7 +1592,13 @@ class SqlAdapter extends adapter_core_1.Adapter {
             void this.answerStandard(msg, standardHistory_1.lastChange);
         }
         else if (msg.command === 'test') {
-            void this.testConnection(msg);
+            // e.g. the directory of the SQLite file cannot be created: a rejection nobody handles stops the instance
+            this.testConnection(msg).catch(e => {
+                this.log.warn(`Cannot test the connection: ${(0, errors_1.formatError)(e)}`);
+                if (msg.callback) {
+                    this.sendTo(msg.from, msg.command, { error: (0, errors_1.formatError)(e) }, msg.callback);
+                }
+            });
         }
         else if (msg.command === 'destroy') {
             this.destroyDB(msg);
@@ -1603,7 +1619,12 @@ class SqlAdapter extends adapter_core_1.Adapter {
             this.deleteHistoryEntry(msg);
         }
         else if (msg.command === 'storeState') {
-            this.storeState(msg).catch(e => this.log.error(`Cannot store state: ${e}`));
+            this.storeState(msg).catch(e => {
+                this.log.error(`Cannot store state: ${(0, errors_1.formatError)(e)}`);
+                if (msg.callback) {
+                    this.sendTo(msg.from, msg.command, { error: (0, errors_1.formatError)(e) }, msg.callback);
+                }
+            });
         }
         else if (msg.command === 'getRawEntries') {
             this.getRawEntries(msg);
@@ -1637,11 +1658,23 @@ class SqlAdapter extends adapter_core_1.Adapter {
                 }
             });
         }
+        else {
+            // a typo, or a command of a newer version: without an answer the sender waits for ever
+            this.log.debug(`Unknown command "${msg.command}" from ${msg.from}`);
+            if (msg.callback) {
+                this.sendTo(msg.from, msg.command, { error: `Unknown command: ${msg.command}` }, msg.callback);
+            }
+        }
     }
     processStartValues(callback) {
         if (this.tasksStart?.length) {
             const task = this.tasksStart.shift();
             const sqlDP = this.sqlDPs[task.id];
+            if (!sqlDP?.config) {
+                // disabled since the start value was requested
+                setImmediate(() => this.processStartValues(callback));
+                return;
+            }
             if (sqlDP.config.changesOnly) {
                 void this.getForeignState(sqlDP.realId, (err, state) => {
                     const now = task.now || Date.now();
@@ -1711,10 +1744,8 @@ class SqlAdapter extends adapter_core_1.Adapter {
             if (state && state.val === undefined) {
                 return this.log.warn(`state value undefined received for ${id} which is not allowed. Ignoring.`);
             }
-            if (typeof state.val === 'string' && settings.storageType !== 'String') {
-                if (isFinite(state.val)) {
-                    state.val = parseFloat(state.val);
-                }
+            if (typeof state.val === 'string') {
+                state.val = (0, values_1.textToNumber)(state.val, this.#knownType(id));
             }
             if (settings.enableDebugLogs) {
                 this.log.debug(`new value received for ${id} (storageType ${settings.storageType}), new-value=${state.val}, ts=${state.ts}, relog=${timerRelog}`);
@@ -1944,6 +1975,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
             }
             else {
                 void this.getForeignState(this.sqlDPs[_id].realId, (err, state) => {
+                    if (!this.sqlDPs[_id]) {
+                        return; // disabled meanwhile
+                    }
                     if (err) {
                         this.log.info(`init timed Relog: can not get State for ${_id} : ${err}`);
                     }
@@ -1958,6 +1992,19 @@ class SqlAdapter extends adapter_core_1.Adapter {
                 });
             }
         }
+    }
+    /**
+     * The data type a datapoint is stored with, or `undefined` as long as it is not known.
+     *
+     * With the automatic storage type, `config.storageType` is only filled in while the first value is written.
+     * The type in the database is known before that. For a datapoint without settings (`storeState`), it is
+     * the only one.
+     *
+     * @param id the datapoint
+     */
+    #knownType(id) {
+        const { config, type, dbType } = this.sqlDPs[id];
+        return config?.storageType ? types[config.storageType.toLowerCase()] : (type ?? dbType);
     }
     pushHelper(_id, state, cb) {
         if (!this.sqlDPs[_id] || (!this.sqlDPs[_id].state && !state)) {
@@ -1974,12 +2021,11 @@ class SqlAdapter extends adapter_core_1.Adapter {
             if (_settings.enableDebugLogs) {
                 this.log.debug(`Datatype ${_id}: Currently: ${typeof val}, StorageType: ${_settings.storageType}`);
             }
-            if (typeof val === 'string' && _settings.storageType !== 'String') {
+            const type = this.#knownType(_id);
+            if (typeof val === 'string' && type !== types.string) {
                 _settings.enableDebugLogs && this.log.debug(`Do Automatic Datatype conversion for ${_id}`);
-                if (isFinite(val)) {
-                    val = parseFloat(val);
-                }
-                else if (val === 'true') {
+                val = (0, values_1.textToNumber)(val, type);
+                if (val === 'true') {
                     val = true;
                 }
                 else if (val === 'false') {
@@ -2261,6 +2307,7 @@ class SqlAdapter extends adapter_core_1.Adapter {
                 sqlDP.type = sqlDP.dbType;
                 if (sqlDP.config) {
                     sqlDP.config.storageType = storageTypes[sqlDP.type];
+                    sqlDP.storageTypeDetected = true;
                 }
                 this.log.debug(`Type (from DB-Type) for ${task.id}: ${sqlDP.type}`);
                 this.processVerifyTypes(task);
@@ -2270,14 +2317,10 @@ class SqlAdapter extends adapter_core_1.Adapter {
                     if (err) {
                         this.log.warn(`Error while get Object for Def for ${sqlDP.realId}: ${err}`);
                     }
-                    if (!sqlDP) {
-                        this.log.warn(`Ignore type lookup for ${task.id} because not enabled anymore`);
-                        task.cb?.(new Error(`Ignore type lookup for ${task.id} because not enabled anymore`));
-                        task.cb = null;
-                        return setImmediate(() => {
-                            this.tasksReadType.shift();
-                            this.processReadTypes();
-                        });
+                    if (this.sqlDPs[task.id] !== sqlDP) {
+                        // disabled meanwhile (answered with an error there), or replaced by reInit() after a change
+                        // of its settings: look up the type of the new entry
+                        this.processReadTypes();
                     }
                     else if (obj?.common?.type && types[obj.common.type.toLowerCase()] !== undefined) {
                         // read type from object
@@ -2285,20 +2328,16 @@ class SqlAdapter extends adapter_core_1.Adapter {
                         sqlDP.type = types[obj.common.type.toLowerCase()];
                         if (sqlDP.config) {
                             sqlDP.config.storageType = storageTypes[sqlDP.type];
+                            sqlDP.storageTypeDetected = true;
                         }
                         this.log.debug(`Type (from Obj) for ${task.id}: ${sqlDP.type}`);
                         this.processVerifyTypes(task);
                     }
                     else if (sqlDP.type === undefined) {
                         void this.getForeignState(sqlDP.realId, (err, state) => {
-                            if (!this.sqlDPs[task.id]) {
-                                this.log.warn(`Ignore type lookup for ${task.id} because not enabled anymore`);
-                                task.cb?.(new Error(`Ignore type lookup for ${task.id} because not enabled anymore`));
-                                task.cb = null;
-                                return setImmediate(() => {
-                                    this.tasksReadType.shift();
-                                    this.processReadTypes();
-                                });
+                            if (this.sqlDPs[task.id] !== sqlDP) {
+                                this.processReadTypes(); // as above
+                                return;
                             }
                             if (err && task.state) {
                                 this.log.warn(`Fallback to type of current state value because no other valid type found`);
@@ -2311,6 +2350,7 @@ class SqlAdapter extends adapter_core_1.Adapter {
                                 this.sqlDPs[task.id].type = types[typeof state.val];
                                 if (this.sqlDPs[task.id].config) {
                                     this.sqlDPs[task.id].config.storageType = storageTypes[this.sqlDPs[task.id].type];
+                                    this.sqlDPs[task.id].storageTypeDetected = true;
                                 }
                             }
                             else {
@@ -2333,6 +2373,16 @@ class SqlAdapter extends adapter_core_1.Adapter {
         }
     }
     processVerifyTypes(task) {
+        const sqlDP = this.sqlDPs[task.id];
+        const goOn = () => {
+            if (this.sqlDPs[task.id] === sqlDP) {
+                this.processVerifyTypes(task);
+            }
+            else {
+                // disabled or replaced while the type was written, as in processReadTypes()
+                this.processReadTypes();
+            }
+        };
         if (this.sqlDPs[task.id].index !== undefined &&
             this.sqlDPs[task.id].type !== undefined &&
             this.sqlDPs[task.id].type !== this.sqlDPs[task.id].dbType) {
@@ -2342,7 +2392,7 @@ class SqlAdapter extends adapter_core_1.Adapter {
             return this.borrowClientFromPool((err, client) => {
                 if (err || !client) {
                     this.returnClientToPool(client);
-                    this.processVerifyTypes(task);
+                    goOn();
                     return;
                 }
                 client.execute(query, err => {
@@ -2353,7 +2403,7 @@ class SqlAdapter extends adapter_core_1.Adapter {
                     else {
                         this.log.info(`changed history configuration to pin detected datatype for ${task.id}`);
                     }
-                    this.processVerifyTypes(task);
+                    goOn();
                 });
             });
         }
@@ -3071,6 +3121,10 @@ class SqlAdapter extends adapter_core_1.Adapter {
                             this.tasks.splice(i, 1);
                             i--;
                         }
+                    }
+                    else if (this.tasks[i].operation !== 'select') {
+                        // the same rule as in #queueInsert(): rows that came after e.g. `deleteAll` are written after it
+                        break;
                     }
                 }
                 this._insertValuesIntoDB(this.tasks[0].list, this.tasks[0].index, this.tasks[0].id, (err, unwritten) => {
@@ -3988,7 +4042,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
         else {
             // if all IDs requested
             let rows = [];
-            let count = 0;
+            // set before the reads: without a connection they fail at once, and each of them sent an answer
+            let count = dbNames.length;
+            let firstError = null;
             this.getCachedData(options, (cacheData, isFull, includesInFlightData, earliestTs) => {
                 if (isFull && cacheData.length) {
                     cacheData.sort(sortByTs);
@@ -3999,15 +4055,19 @@ class SqlAdapter extends adapter_core_1.Adapter {
                         options.end = earliestTs;
                     }
                     for (let db = 0; db < dbNames.length; db++) {
-                        count++;
                         this.getDataFromDB(dbNames[db], options, (err, data) => {
+                            firstError ||= err;
                             if (data) {
                                 rows = rows.concat(data);
                             }
                             if (!--count) {
+                                if (firstError && rows.length) {
+                                    this.log.warn(`History of all IDs is incomplete: ${(0, errors_1.formatError)(firstError)}`);
+                                }
                                 rows.sort(sortByTs);
                                 try {
-                                    (0, aggregate_1.sendResponse)(this, msg, '', options, rows, startTime);
+                                    // without rows, the error is the answer: an empty list means "no data"
+                                    (0, aggregate_1.sendResponse)(this, msg, '', options, firstError && !rows.length ? (0, errors_1.formatError)(firstError) : rows, startTime);
                                 }
                                 catch (e) {
                                     (0, aggregate_1.sendResponse)(this, msg, '', options, e.toString(), startTime);
@@ -4368,9 +4428,11 @@ class SqlAdapter extends adapter_core_1.Adapter {
         if (Array.isArray(msg.message)) {
             this.log.debug(`storeState ${msg.message.length} items`);
             for (let i = 0; i < msg.message.length; i++) {
-                const id = this.aliasMap[msg.message[i].id] ? this.aliasMap[msg.message[i].id] : msg.message[i].id;
+                // an empty entry (`null`) is reported like any other invalid one, and the rest is stored
+                const item = msg.message[i] || {};
+                const id = this.aliasMap[item.id] ? this.aliasMap[item.id] : item.id;
                 try {
-                    await this.storeStatePushData(id, msg.message[i].state, msg.message[i].rules);
+                    await this.storeStatePushData(id, item.state, item.rules);
                     successCount++;
                 }
                 catch (err) {
@@ -4730,7 +4792,7 @@ class SqlAdapter extends adapter_core_1.Adapter {
     getDpOverview(msg) {
         const result = [];
         const query = this.sqlFuncs.getIdSelect(this.config.dbname);
-        this.log.info((0, statement_1.statementToString)(query));
+        this.#debugStatement(query);
         this.borrowClientFromPool((err, client) => {
             if (err || !client) {
                 this.returnClientToPool(client);
@@ -4747,7 +4809,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
                     }, msg.callback);
                     return;
                 }
-                this.log.info(`Query result ${JSON.stringify(rows)}`);
+                if (this.#isDebug()) {
+                    this.log.debug(`Query result ${JSON.stringify(rows)}`);
+                }
                 if (rows?.length) {
                     for (let r = 0; r < rows.length; r++) {
                         result[rows[r].type] ||= {};
@@ -4764,7 +4828,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
                                 break;
                         }
                     }
-                    this.log.info(`initialisation result: ${JSON.stringify(result)}`);
+                    if (this.#isDebug()) {
+                        this.log.debug(`initialisation result: ${JSON.stringify(result)}`);
+                    }
                 }
                 // Also with an empty table: this returns the connection and sends the answer.
                 this.getFirstTsForIds(client, 0, result, msg);
@@ -4778,7 +4844,7 @@ class SqlAdapter extends adapter_core_1.Adapter {
             }
             else {
                 const query = this.sqlFuncs.getFirstTs(this.config.dbname, dbNames[typeId]);
-                this.log.info((0, statement_1.statementToString)(query));
+                this.#debugStatement(query);
                 client.execute(query, (err, rows /* , fields */) => {
                     if (err) {
                         this.returnClientToPool(client);
@@ -4788,7 +4854,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
                         }, msg.callback);
                         return;
                     }
-                    this.log.info(`Query result ${JSON.stringify(rows)}`);
+                    if (this.#isDebug()) {
+                        this.log.debug(`Query result ${JSON.stringify(rows)}`);
+                    }
                     if (rows?.length) {
                         for (let r = 0; r < rows.length; r++) {
                             if (resultData[typeId][rows[r].id]) {
@@ -4796,7 +4864,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
                             }
                         }
                     }
-                    this.log.info(`enhanced result (${typeId}): ${JSON.stringify(resultData)}`);
+                    if (this.#isDebug()) {
+                        this.log.debug(`enhanced result (${typeId}): ${JSON.stringify(resultData)}`);
+                    }
                     this.dpOverviewTimeout = setTimeout((_client, typeId, resultData, msg) => {
                         this.dpOverviewTimeout = null;
                         this.getFirstTsForIds(_client, typeId, resultData, msg);
@@ -4806,7 +4876,7 @@ class SqlAdapter extends adapter_core_1.Adapter {
         }
         else {
             this.returnClientToPool(client);
-            this.log.info('consolidate data ...');
+            this.log.debug('consolidate data ...');
             const result = {};
             for (let ti = 0; ti < dbNames.length; ti++) {
                 if (resultData[ti]) {
@@ -4831,7 +4901,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
                     }
                 }
             }
-            this.log.info(`Result: ${JSON.stringify(result)}`);
+            if (this.#isDebug()) {
+                this.log.debug(`Result: ${JSON.stringify(result)}`);
+            }
             this.sendTo(msg.from, msg.command, {
                 success: true,
                 result: result,
@@ -4851,9 +4923,10 @@ class SqlAdapter extends adapter_core_1.Adapter {
         obj.common.custom[this.namespace].enabled = true;
         this.extendForeignObject(msg.message.id, obj, err => {
             if (err) {
-                this.log.error(`enableHistory: ${err}`);
+                this.log.error(`enableHistory: ${(0, errors_1.formatError)(err)}`);
                 this.sendTo(msg.from, msg.command, {
-                    error: err,
+                    // an Error object arrives as {}
+                    error: (0, errors_1.formatError)(err),
                 }, msg.callback);
             }
             else {
@@ -4878,9 +4951,10 @@ class SqlAdapter extends adapter_core_1.Adapter {
         };
         this.extendForeignObject(msg.message.id, obj, err => {
             if (err) {
-                this.log.error(`disableHistory: ${err}`);
+                this.log.error(`disableHistory: ${(0, errors_1.formatError)(err)}`);
                 this.sendTo(msg.from, msg.command, {
-                    error: err,
+                    // an Error object arrives as {}
+                    error: (0, errors_1.formatError)(err),
                 }, msg.callback);
             }
             else {
@@ -4945,12 +5019,7 @@ class SqlAdapter extends adapter_core_1.Adapter {
             config.requestInterval === undefined || config.requestInterval === null || config.requestInterval === ''
                 ? 0
                 : parseInt(config.requestInterval, 10) || 0;
-        if (config.changesRelogInterval !== null && config.changesRelogInterval !== undefined) {
-            config.changesRelogInterval = parseInt(config.changesRelogInterval, 10);
-        }
-        else {
-            config.changesRelogInterval = 0;
-        }
+        config.changesRelogInterval = (0, values_1.parseRelogInterval)(config.changesRelogInterval);
         if (!clients[config.dbtype]) {
             this.log.error(`Unknown DB type: ${config.dbtype}`);
             void this.stop?.();
@@ -5045,6 +5114,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
                 : undefined,
         };
         for (let attempt = 1; attempt <= retries; attempt++) {
+            if (this.finished) {
+                return;
+            }
             const client = new mysql_client_1.MySQL2Client(mySQLOptions);
             try {
                 await client.connectAsync();
@@ -5194,6 +5266,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
         // the adapter would start, report nothing and never call connect() (#104).
         if (config.dbtype === 'sqlite' || this.config.host || this.config.socketPath) {
             this.connect(async () => {
+                if (this.finished) {
+                    return;
+                }
                 // `enableHistory` only writes the object and leaves the activation to `objectChange`, so
                 // subscribing after the view was read left a gap: a message that arrived in between was
                 // answered with `success: true` and then silently lost, because nothing delivered its
@@ -5207,6 +5282,10 @@ class SqlAdapter extends adapter_core_1.Adapter {
                 }
                 // read all custom settings
                 this.getObjectView('system', 'custom', {}, (err, doc) => {
+                    if (this.finished) {
+                        // stopped meanwhile: the timers started below would never be cleared
+                        return;
+                    }
                     let count = 0;
                     if (doc?.rows) {
                         for (let i = 0, l = doc.rows.length; i < l; i++) {
@@ -5232,6 +5311,7 @@ class SqlAdapter extends adapter_core_1.Adapter {
                                 this.sqlDPs[id] ||= {};
                                 const sqlDP = this.sqlDPs[id];
                                 sqlDP.config = config;
+                                sqlDP.storageTypeDetected = false;
                                 if (storedIndex !== null) {
                                     sqlDP.index = storedIndex;
                                 }
