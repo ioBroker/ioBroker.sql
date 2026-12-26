@@ -289,7 +289,7 @@ describe('Test the adapter keeps the reference value and survives a disabled dat
     it('pushHelper() converts a copy, not the reference value of "Record changes only"', function () {
         const adapter = createAdapter();
         const reference = { val: 'true', ts: 1, ack: true };
-        adapter.sqlDPs.s = { state: reference, config: { storageType: false } };
+        adapter.sqlDPs.s = { state: reference, config: { storageType: false }, type: 2 };
         let pushed;
         adapter.pushValueIntoDB = (_id, state) => (pushed = state);
 

@@ -118,6 +118,76 @@ describe('Test pushHistory: texts', function () {
         ]);
     });
 
+    /** A datapoint whose type nobody knows yet; only the write itself is stubbed */
+    function unknown(objectType, config = settings()) {
+        const adapter = createAdapter();
+        const written = [];
+        adapter.pushValueIntoDB = (_id, state, _counter, _cacheOnly, cb) => {
+            written.push(state.val);
+            cb?.();
+        };
+        adapter.getForeignObject = (_id, cb) => setImmediate(() => cb(null, { common: { type: objectType } }));
+        adapter.sqlDPs = { [ID]: { config, realId: ID, list: [], inFlight: {} } };
+        return { adapter, written };
+    }
+    const settled = () => new Promise(resolve => setTimeout(resolve, 30));
+
+    it('the first values of a new text datapoint are stored as they are, in their order', async function () {
+        const { adapter, written } = unknown('string');
+        ['1.10', '007', 'true', '', 'abc'].forEach((val, i) => adapter.pushHistory(ID, value(val, i * 1000)));
+        await settled();
+        assert.deepStrictEqual(written, ['1.10', '007', 'true', '', 'abc']);
+    });
+
+    it('the first value after changed settings is stored as it is', async function () {
+        const { adapter, written } = unknown('string');
+        adapter.config = { changesRelogInterval: 0, changesMinDelta: 0, blockTime: 0, debounceTime: 0, retention: 0 };
+        adapter.pushHistory(ID, value('abc', 0));
+        await settled();
+        adapter.reInit(ID, ID, ID, {
+            common: { name: 'Text', type: 'string', custom: { 'sql.0': { enabled: true, blockTime: 5 } } },
+        });
+        adapter.pushHistory(ID, value('1.10', 1000));
+        await settled();
+        assert.deepStrictEqual(written, ['abc', '1.10']);
+    });
+
+    it('the first value of a new number datapoint is still converted', async function () {
+        const { adapter, written } = unknown('number');
+        adapter.pushHistory(ID, value('1.10', 0));
+        await settled();
+        assert.deepStrictEqual(written, [1.1]);
+    });
+
+    it('"changes only" compares the first values of a new datapoint too', async function () {
+        const { adapter, written } = unknown('string', settings({ changesOnly: true }));
+        ['1.10', '1.10', '1.1'].forEach((val, i) => adapter.pushHistory(ID, value(val, i * 1000)));
+        await settled();
+        // the repeated value is written again as the last one before the change, see "skipped"
+        assert.deepStrictEqual(written, ['1.10', '1.10', '1.1']);
+    });
+
+    it('storeState into a new datapoint waits for the type and answers once', async function () {
+        const { adapter, written } = unknown('string');
+        const answers = [];
+        adapter.pushHelper(ID, value('1.10', 0), err => answers.push(err));
+        assert.deepStrictEqual(answers, []);
+        await settled();
+        assert.deepStrictEqual(written, ['1.10']);
+        assert.deepStrictEqual(answers, [undefined]);
+    });
+
+    it('storeState reports a datapoint that was disabled while its type was read', async function () {
+        const { adapter, written } = unknown('string');
+        const answers = [];
+        adapter.pushHelper(ID, value('1.10', 0), err => answers.push(String(err)));
+        delete adapter.sqlDPs[ID];
+        await settled();
+        assert.deepStrictEqual(written, []);
+        assert.strictEqual(answers.length, 1);
+        assert.match(answers[0], /not enabled anymore/);
+    });
+
     it('storeState into a datapoint without settings uses the stored type', function () {
         const adapter = createAdapter();
         let pushed;
