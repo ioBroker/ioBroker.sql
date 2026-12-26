@@ -1,5 +1,5 @@
 // this file is used only for the development simulation and is not part of the build
-import React from 'react';
+import type React from 'react';
 import { ThemeProvider, StyledEngineProvider } from '@mui/material/styles';
 import { Box } from '@mui/material';
 
