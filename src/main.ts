@@ -2049,7 +2049,13 @@ export class SqlAdapter extends Adapter {
             }
 
             if (typeof state.val === 'string') {
-                state.val = textToNumber(state.val, this.#knownType(id));
+                const type = this.#knownType(id);
+                if (type === undefined) {
+                    // "1.10" is a number or a text, depending on the datapoint: first find out which
+                    this.#lookUpType(id, state, err => !err && this.pushHistory(id, state, timerRelog));
+                    return;
+                }
+                state.val = textToNumber(state.val, type);
             }
 
             if (settings.enableDebugLogs) {
@@ -2381,6 +2387,24 @@ export class SqlAdapter extends Adapter {
         return config?.storageType ? types[config.storageType.toLowerCase()] : (type ?? dbType);
     }
 
+    /**
+     * Find out the data type of a datapoint before its first text is converted.
+     *
+     * The lookup is the one of the write (see prepareTaskCheckTypeAndDbId()), only earlier. The values wait in
+     * the same queue, so they keep their order.
+     *
+     * @param id the datapoint
+     * @param state the value; its type is the last resort if neither the object nor the state tells one
+     * @param cb called when the type is known, or with an error if the datapoint was disabled meanwhile
+     */
+    #lookUpType(id: string, state: IobDataEntryEx, cb: (err?: Error | null) => void): void {
+        const val = typeof state.val === 'string' ? textToNumber(state.val, undefined) : state.val;
+        this.tasksReadType.push({ id, state: { ...state, val }, cb });
+        if (this.tasksReadType.length === 1) {
+            this.processReadTypes();
+        }
+    }
+
     pushHelper(_id: string, state?: IobDataEntryEx, cb?: (err?: Error | null) => void): void {
         if (!this.sqlDPs[_id] || (!this.sqlDPs[_id].state && !state)) {
             cb?.();
@@ -2401,6 +2425,11 @@ export class SqlAdapter extends Adapter {
             }
 
             const type = this.#knownType(_id);
+            if (typeof val === 'string' && type === undefined) {
+                // as in pushHistory(): converted now, a text like "1.10" would be lost
+                this.#lookUpType(_id, state, err => (err ? cb?.(err) : this.pushHelper(_id, state, cb)));
+                return;
+            }
             if (typeof val === 'string' && type !== types.string) {
                 _settings.enableDebugLogs && this.log.debug(`Do Automatic Datatype conversion for ${_id}`);
                 val = textToNumber(val, type);

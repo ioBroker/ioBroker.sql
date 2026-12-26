@@ -16,7 +16,10 @@ and use it in scripts. It supports SQLite, MySQL/MariaDB, PostgreSQL and Microso
    - **SQLite**: nothing to install, the history is a single file on the ioBroker computer. Good for a
      few dozen datapoints.
    - **MySQL in Docker**: if Docker runs on the ioBroker computer, turn on *Use self-hosted MySQL in
-     Docker*. The adapter creates the container and fills in the connection itself.
+     Docker*. The adapter creates the container and fills in the connection itself. MySQL takes over the
+     *Root password* only when it creates the database: a password entered or changed later does not change
+     the one of an existing database. If the field was empty before, set it in the database itself
+     (`ALTER USER 'root'@'%' IDENTIFIED BY '...'`, the same for `'root'@'localhost'`).
    - **Your own database server** (MySQL/MariaDB, PostgreSQL, MS SQL, also one at your web host): create a
      user for ioBroker (see [Database installation tips](#database-installation-tips)) and enter host,
      user and password.
@@ -717,13 +720,14 @@ cd src-admin && npm start   # development server on http://localhost:4173
 * (@ticaki) Three or more values of one datapoint within the same millisecond each get their own timestamp; before, every second one collided with an earlier value and was dropped by the database. A late value keeps its timestamp, unless that is already taken as well
 * (@Schimi1983) Every message is answered: also an unknown command, a list in `storeState` with an empty entry and a failed connection test. `getHistory` with the ID `*`, `enableHistory` and `disableHistory` report the reason of an error. `getDpOverview` writes its results to the log only with log level debug
 * (@Schimi1983) *Log changes only*: a relog interval of more than 24.8 days no longer floods the database, it is limited to 24.8 days now. A change of the object (e.g. its name) no longer writes the unchanged value again
-* (@Schimi1983) Text datapoints: the first value after a start and values from `storeState` are stored as they are. Before, `1.10` was stored as `1.1` and an empty text as `NaN`
+* (@Schimi1983, @GermanBluefox) Text datapoints: the first value of a new datapoint, after a start or after changed settings, and values from `storeState` are stored as they are. Before, `1.10` was stored as `1.1` and an empty text as `NaN`
 * (@Schimi1983) Disabling a datapoint while its data type is still being read no longer stops the instance. SQLite: values that arrive after a `deleteAll` are no longer deleted with the old ones
 * (@Schimi1983) Compact mode: an instance that is stopped while it connects to the database no longer opens the connection again
 * (@Schimi1983) Docker: the phpMyAdmin page can be reached on the configured port
 * (@Schimi1983) Docker: the root password of the MySQL container must not be empty. Before, an empty field created a database whose administrator had no password
 * (@Schimi1983) Data browser: rows of a datapoint selected before no longer replace the ones of the selected datapoint
 * (@Schimi1983) "Write NULL values on start/stop boundaries" is hidden with SQLite and without parallel requests, where it never had an effect
+* (@GermanBluefox) Updated packages: `mysql2` 3.27, `mssql` 12.8.9, `@iobroker/plugin-docker` 1.5 (a container that lost its network is connected to it again) and the libraries of the data browser
 
 ### 4.9.0 (2026-12-10)
 * (@GermanBluefox) The database login can be taken from the system credentials (admin 7.9 or newer: Settings → Credentials) instead of user and password in the instance settings
