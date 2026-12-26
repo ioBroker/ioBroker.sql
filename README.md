@@ -723,6 +723,7 @@ cd src-admin && npm start   # development server on http://localhost:4173
 * (@Schimi1983, @GermanBluefox) Text datapoints: the first value of a new datapoint, after a start or after changed settings, and values from `storeState` are stored as they are. Before, `1.10` was stored as `1.1` and an empty text as `NaN`
 * (@Schimi1983) Disabling a datapoint while its data type is still being read no longer stops the instance. SQLite: values that arrive after a `deleteAll` are no longer deleted with the old ones
 * (@Schimi1983) Compact mode: an instance that is stopped while it connects to the database no longer opens the connection again
+* (@Schimi1983) Stopping the instance no longer logs "No database connection" many times: old values are not deleted during the stop any more, but after the next start
 * (@Schimi1983) Docker: the phpMyAdmin page can be reached on the configured port
 * (@Schimi1983) Docker: the root password of the MySQL container must not be empty. Before, an empty field created a database whose administrator had no password
 * (@Schimi1983) Data browser: rows of a datapoint selected before no longer replace the ones of the selected datapoint
