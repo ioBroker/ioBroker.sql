@@ -217,6 +217,43 @@ describe('Test the inserts use a limited number of connections (#587)', function
         });
     });
 
+    for (const [dialect, multiRequests] of [
+        ['MySQL, PostgreSQL, MS SQL', true],
+        ['SQLite', false],
+    ]) {
+        it(`stop: the last write of a datapoint does not start its retention check (${dialect})`, function (done) {
+            setup(multiRequests ? 100 : 1, {}, (adapter, factory) => {
+                delete adapter.checkRetention; // the real one instead of the stub of setup()
+                adapter.config.writeNulls = false;
+                adapter.config.requestInterval = 0;
+                adapter.multiRequests = multiRequests;
+                const statements = [];
+                const execute = factory.execute;
+                factory.execute = (connection, sql, callback) => {
+                    statements.push(sql);
+                    execute(connection, sql, callback);
+                };
+                adapter.sqlFuncs.retention = () => 'DELETE ...';
+                // never checked since the start, so every one of them is due
+                for (let i = 0; i < 50; i++) {
+                    adapter.sqlDPs[`dp${i}`] = {
+                        index: i + 1,
+                        type: 0,
+                        list: [row(1000 + i)],
+                        inFlight: {},
+                        config: { retention: 86400 },
+                    };
+                }
+                adapter.finish(() => {
+                    assert.deepStrictEqual(adapter.logs, []);
+                    assert.strictEqual(statements.filter(sql => sql.startsWith('INSERT')).length, 50);
+                    assert.strictEqual(statements.filter(sql => sql.startsWith('DELETE')).length, 0);
+                    done();
+                });
+            });
+        });
+    }
+
     it('reads are not limited by the inserts', function (done) {
         setup(100, {}, (adapter, factory) => {
             const clients = [];
