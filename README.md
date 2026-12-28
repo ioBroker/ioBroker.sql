@@ -715,6 +715,9 @@ cd src-admin && npm start   # development server on http://localhost:4173
 -->
 
 ## Changelog
+### **WORK IN PROGRESS**
+* (@GermanBluefox) Redundant pair of js-controller: supports the mode `warm`. The instance already runs on the second host and takes over within a few seconds. The database should be on another computer: MySQL in Docker only has the values of its own host, and SQLite is only copied up to 64 MB
+
 ### 4.10.0 (2026-12-26)
 * (@GermanBluefox) Reports to the system health of admin 8.4: values kept in memory because the database does not take them, requests refused by the full queue, and datapoints whose values the database refuses
 * (@ticaki) Three or more values of one datapoint within the same millisecond each get their own timestamp; before, every second one collided with an earlier value and was dropped by the database. A late value keeps its timestamp, unless that is already taken as well

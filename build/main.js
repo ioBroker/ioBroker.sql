@@ -45,6 +45,7 @@ const SQLite = __importStar(require("./lib/sqlite"));
 const mssql_client_1 = require("./lib/mssql-client");
 const mysql_client_1 = require("./lib/mysql-client");
 const connection_options_1 = require("./lib/connection-options");
+const optional_drivers_1 = require("./lib/optional-drivers");
 const messages_1 = require("./lib/messages");
 const values_1 = require("./lib/values");
 const password_1 = require("./lib/password");
@@ -317,7 +318,10 @@ class SqlAdapter extends adapter_core_1.Adapter {
         super({
             ...options,
             name: 'sql',
-            ready: () => this.main(),
+            ready: async () => {
+                await this.#waitUntilActive();
+                await this.main();
+            },
             message: (obj) => this.processMessage(obj),
             stateChange: (id, state) => {
                 id = this.aliasMap[id] || id;
@@ -5253,6 +5257,20 @@ class SqlAdapter extends adapter_core_1.Adapter {
             this.log.warn(`Cannot watch the credential "${id}" for changes: ${(0, errors_1.formatError)(e)}`);
         }
         return !!login;
+    }
+    /**
+     * On the slave of a redundant pair the driver is loaded, but only the master uses the database. Without a pair there
+     * is nothing to wait for
+     */
+    async #waitUntilActive() {
+        const { redundancy } = this;
+        if (redundancy?.role === 'slave') {
+            const { dockerMysql, dbtype } = this.config;
+            const driver = { mysql: 'mysql2', postgresql: 'pg', mssql: 'mssql', sqlite: 'sqlite3' }[dockerMysql?.enabled ? 'mysql' : dbtype];
+            // connect() reports a missing one
+            await (0, optional_drivers_1.importDriver)(driver).catch(() => undefined);
+        }
+        await redundancy?.whenActive?.();
     }
     async main() {
         this.setConnected(false);

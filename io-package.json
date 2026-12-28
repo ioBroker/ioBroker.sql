@@ -186,6 +186,16 @@
     },
     "tier": 1,
     "eraseOnUpload": true,
+    "redundancy": {
+      "supportedModes": [
+        "cold",
+        "warm"
+      ],
+      "mode": "warm",
+      "files": [
+        "sqlite"
+      ]
+    },
     "connectionType": "none",
     "dataSource": "push",
     "messages": [
