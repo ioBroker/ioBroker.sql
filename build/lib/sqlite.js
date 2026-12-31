@@ -7,6 +7,7 @@ exports.getIdCounts = getIdCounts;
 exports.getTableSize = getTableSize;
 exports.insert = insert;
 exports.retention = retention;
+exports.getLastTimestamps = getLastTimestamps;
 exports.getIdSelect = getIdSelect;
 exports.getIdInsert = getIdInsert;
 exports.getIdUpdate = getIdUpdate;
@@ -125,6 +126,20 @@ function retention(_dbName, index, table, retention) {
     query += ` AND ts < ${d.getTime()}`;
     query += ';';
     return query;
+}
+/**
+ * The time of the last value of every datapoint of a type, and the one of the last `null`. The subqueries use the index
+ * of the table, a join would read all values
+ *
+ * @param dbName name of the database
+ * @param table table with the values of this type
+ * @param type type of the datapoints
+ * @param start values before are ignored
+ * @param end values after are ignored
+ */
+function getLastTimestamps(_dbName, table, type, start, end) {
+    const last = `SELECT MAX(t.ts) FROM ${table} t WHERE t.id=d.id AND t.ts>=${start} AND t.ts<=${end}`;
+    return `SELECT d.name AS name, (${last}) AS ts, (${last} AND t.val IS NULL) AS null_ts FROM datapoints d WHERE d.type=${type};`;
 }
 function getIdSelect(_dbName, name) {
     if (!name) {

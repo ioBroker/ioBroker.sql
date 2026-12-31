@@ -52,6 +52,7 @@ const password_1 = require("./lib/password");
 const credentials_1 = require("./lib/credentials");
 const names_1 = require("./lib/names");
 const usedResources_1 = require("./lib/usedResources");
+const redundancy_1 = require("./lib/redundancy");
 const statement_1 = require("./lib/statement");
 const sql_string_1 = require("./lib/sql-string");
 const statistics_1 = require("./lib/statistics");
@@ -72,6 +73,7 @@ const SQLFuncs = {
         getTableSize: MSSQL.getTableSize,
         insert: MSSQL.insert,
         retention: MSSQL.retention,
+        getLastTimestamps: MSSQL.getLastTimestamps,
         getIdSelect: MSSQL.getIdSelect,
         getIdInsert: MSSQL.getIdInsert,
         getIdUpdate: MSSQL.getIdUpdate,
@@ -93,6 +95,7 @@ const SQLFuncs = {
         getTableSize: MySQL.getTableSize,
         insert: MySQL.insert,
         retention: MySQL.retention,
+        getLastTimestamps: MySQL.getLastTimestamps,
         getIdSelect: MySQL.getIdSelect,
         getIdInsert: MySQL.getIdInsert,
         getIdUpdate: MySQL.getIdUpdate,
@@ -114,6 +117,7 @@ const SQLFuncs = {
         getTableSize: PostgreSQL.getTableSize,
         insert: PostgreSQL.insert,
         retention: PostgreSQL.retention,
+        getLastTimestamps: PostgreSQL.getLastTimestamps,
         getIdSelect: PostgreSQL.getIdSelect,
         getIdInsert: PostgreSQL.getIdInsert,
         getIdUpdate: PostgreSQL.getIdUpdate,
@@ -136,6 +140,7 @@ const SQLFuncs = {
         getTableSize: SQLite.getTableSize,
         insert: SQLite.insert,
         retention: SQLite.retention,
+        getLastTimestamps: SQLite.getLastTimestamps,
         getIdSelect: SQLite.getIdSelect,
         getIdInsert: SQLite.getIdInsert,
         getIdUpdate: SQLite.getIdUpdate,
@@ -204,6 +209,8 @@ function isEqual(a, b) {
 /** Every time series table the statistics and the cleanup have to look at */
 const STAT_TABLES = ['ts_number', 'ts_string', 'ts_bool', 'ts_counter'];
 const MAX_TASKS = 100;
+/** How often all buffered values are written, ms */
+const STORE_INTERVAL = 10 * 60_000;
 /** Milliseconds a pooled connection may be idle before it is replaced (`max_age` of the pool) */
 const POOL_MAX_IDLE_AGE = 60_000;
 /**
@@ -285,6 +292,13 @@ class SqlAdapter extends adapter_core_1.Adapter {
     tasksStart = [];
     isFromRunning = {};
     aliasMap = {};
+    /**
+     * What this host has remembered as the slave of a redundant pair, per datapoint, until it is stored. New changes
+     * come to its end
+     */
+    #remembered = new Map();
+    /** Set while the remembered changes are being stored */
+    #storingRemembered = null;
     finished = false;
     sqlConnected = null;
     multiRequests = true;
@@ -319,12 +333,20 @@ class SqlAdapter extends adapter_core_1.Adapter {
             ...options,
             name: 'sql',
             ready: async () => {
-                await this.#waitUntilActive();
+                await this.#prepareForPair();
                 await this.main();
             },
             message: (obj) => this.processMessage(obj),
             stateChange: (id, state) => {
                 id = this.aliasMap[id] || id;
+                const remembered = this.#remembered.get(id);
+                if (remembered) {
+                    // the ones before have to be stored first
+                    if (state) {
+                        remembered.states.push(state);
+                    }
+                    return;
+                }
                 this.pushHistory(id, state);
             },
             objectChange: (id, obj) => {
@@ -438,7 +460,7 @@ class SqlAdapter extends adapter_core_1.Adapter {
                 }
             },
             unload: (callback) => {
-                void this.finish(callback);
+                void this.#waitForRemembered().then(() => this.finish(callback));
             },
         });
     }
@@ -1655,12 +1677,12 @@ class SqlAdapter extends adapter_core_1.Adapter {
             this.getEnabledDPs(msg);
         }
         else if (msg.command === 'stopInstance') {
-            this.finish(() => {
+            void this.#waitForRemembered().then(() => this.finish(() => {
                 if (msg.callback) {
                     this.sendTo(msg.from, msg.command, 'stopped', msg.callback);
                     setTimeout(() => (this.stop ? this.stop() : this.terminate?.()), 200);
                 }
-            });
+            }));
         }
         else {
             // a typo, or a command of a newer version: without an answer the sender waits for ever
@@ -1726,7 +1748,8 @@ class SqlAdapter extends adapter_core_1.Adapter {
         if (!id) {
             now = Date.now();
             Object.keys(this.sqlDPs)
-                .filter(_id => this.sqlDPs[_id] && this.sqlDPs[_id].config)
+                // whatever was remembered goes on without an interruption
+                .filter(_id => this.sqlDPs[_id] && this.sqlDPs[_id].config && !this.#remembered.has(_id))
                 .forEach(_id => this.writeNulls(_id, now));
         }
         else {
@@ -5214,6 +5237,10 @@ class SqlAdapter extends adapter_core_1.Adapter {
             return false;
         }
         this.config.password = raw;
+        if ((0, redundancy_1.getPair)(this)?.role === 'slave') {
+            // only the master of a redundant pair can store it
+            return false;
+        }
         try {
             await this.updateConfig({ password: raw });
             this.log.info('The database password is stored encrypted now, the instance restarts once');
@@ -5259,18 +5286,173 @@ class SqlAdapter extends adapter_core_1.Adapter {
         return !!login;
     }
     /**
-     * On the slave of a redundant pair the driver is loaded, but only the master uses the database. Without a pair there
-     * is nothing to wait for
+     * If every host of a redundant pair has a database of its own, the instance on the slave writes into it all the time.
+     * Otherwise only the master uses the database. The slave loads the driver, and remembers the last changes, as the
+     * master may have them only in its memory. Without a pair there is nothing to do
      */
-    async #waitUntilActive() {
-        const { redundancy } = this;
-        if (redundancy?.role === 'slave') {
-            const { dockerMysql, dbtype } = this.config;
+    async #prepareForPair() {
+        const pair = (0, redundancy_1.getPair)(this);
+        if (pair?.role === 'slave') {
+            const { dockerMysql, dbtype, host, socketPath } = this.config;
+            const isServer = dbtype !== 'sqlite';
+            if (pair.receiveCommands &&
+                isServer &&
+                (0, redundancy_1.hasOwnDatabase)({
+                    host,
+                    socketPath: dbtype === 'mysql' ? socketPath : undefined,
+                    isInDocker: dockerMysql?.enabled,
+                })) {
+                pair.receiveCommands();
+                this.log.info('This host is the slave of the redundant pair and writes into its own database too');
+                return;
+            }
+            await pair.rememberChanges?.();
             const driver = { mysql: 'mysql2', postgresql: 'pg', mssql: 'mssql', sqlite: 'sqlite3' }[dockerMysql?.enabled ? 'mysql' : dbtype];
             // connect() reports a missing one
             await (0, optional_drivers_1.importDriver)(driver).catch(() => undefined);
         }
-        await redundancy?.whenActive?.();
+        await pair?.whenActive?.();
+    }
+    /**
+     * Get the time of the last value of each datapoint
+     *
+     * @param start values before are ignored
+     * @param end values after are ignored
+     * @returns the times per datapoint, and the ones of the last `null`
+     */
+    async #getLastTimestamps(start, end) {
+        const result = new Map();
+        for (const type of [0, 1, 2]) {
+            const query = this.sqlFuncs.getLastTimestamps(this.config.dbname, dbNames[type], type, start, end);
+            this.#debugStatement(query);
+            const rows = await new Promise((resolve, reject) => this.borrowClientFromPool((err, client) => {
+                if (err || !client) {
+                    this.returnClientToPool(client);
+                    return reject(err || new Error('No client'));
+                }
+                client.execute(query, (err, rows) => {
+                    this.returnClientToPool(client);
+                    if (err) {
+                        reject(err);
+                    }
+                    else {
+                        resolve(rows || []);
+                    }
+                });
+            }));
+            // PostgreSQL and MSSQL return a BIGINT as text
+            const toTs = (value) => (value ? Number(value) : null);
+            for (const { name, ts, null_ts } of rows) {
+                result.set(name, { ts: toTs(ts), nullTs: toTs(null_ts) });
+            }
+        }
+        return result;
+    }
+    /** Store everything this host has remembered as the slave of a redundant pair, and the former master had not stored */
+    async #storeAllRemembered() {
+        const ids = [...this.#remembered.keys()];
+        if (!ids.length) {
+            return;
+        }
+        const start = Math.min(...ids.map(id => this.#remembered.get(id).since));
+        let last = null;
+        for (let i = 0; !last && i < 3 && !this.finished; i++) {
+            if (i) {
+                await new Promise(resolve => setTimeout(resolve, 5_000));
+            }
+            last = await this.#getLastTimestamps(start, Date.now()).catch(e => {
+                this.log.warn(`Cannot read what the former master of the redundant pair has stored: ${(0, errors_1.formatError)(e)}`);
+                return null;
+            });
+        }
+        for (const id of ids) {
+            if (this.finished) {
+                return;
+            }
+            // Without the times everything is stored: the tables ignore what they have already. Only MSSQL has some values
+            // twice then
+            await this.#storeRemembered(id, last?.get(id) ?? { ts: null, nullTs: null });
+        }
+        // what this host has remembered should not stay in the memory of a single host any longer
+        this.storeCached();
+        this.log.info(`Continued ${ids.length} datapoints of the former master of the redundant pair`);
+    }
+    /** If the instance has to stop right after a takeover, first store what was remembered */
+    async #waitForRemembered() {
+        if (this.#storingRemembered && this.#remembered.size) {
+            let timer;
+            const timeout = new Promise(resolve => (timer = setTimeout(resolve, 3_000)));
+            await Promise.race([this.#storingRemembered, timeout]);
+            clearTimeout(timer);
+        }
+    }
+    /**
+     * Store the changes of a datapoint that were remembered, and are not in the database yet
+     *
+     * @param id the datapoint
+     * @param stored time of the last value in the database, and of the last `null`
+     * @param stored.ts time of the last value
+     * @param stored.nullTs time of the last `null`
+     */
+    async #storeRemembered(id, stored) {
+        const text = this.#remembered.get(id)?.states.find(({ val }) => typeof val === 'string');
+        if (text && this.sqlDPs[id]?.config && this.#knownType(id) === undefined) {
+            // otherwise pushHistory() would look it up for each value, and the order would be lost
+            await new Promise(resolve => this.#lookUpType(id, text, () => resolve()));
+        }
+        const remembered = this.#remembered.get(id);
+        const sqlDP = this.sqlDPs[id];
+        this.#remembered.delete(id);
+        if (!remembered || !sqlDP?.config) {
+            return;
+        }
+        const { config } = sqlDP;
+        const now = Date.now();
+        const { since } = remembered;
+        const maxMissingTime = (config.maxLength ? STORE_INTERVAL : 0) + 60_000;
+        const { before, missing, gapEnd } = (0, redundancy_1.planReplay)(remembered, stored.ts, maxMissingTime, now);
+        const from = `system.adapter.${this.namespace}`;
+        // A database in Docker only runs on the master, and at the shared address there is always the one of the master. So
+        // it has nothing of the time before
+        const isOther = !!this.config.dockerMysql?.enabled || this.config.host === (0, redundancy_1.getPair)(this)?.sharedAddress;
+        const isUnknown = isOther && (stored.ts ?? 0) < since;
+        const isEnded = stored.ts !== null && stored.ts === stored.nullTs && this.config.writeNulls;
+        const isLost = (gapEnd !== null || isUnknown) && this.config.writeNulls;
+        if (isEnded) {
+            // the former master has ended properly, or the last value was null
+            sqlDP.state = { val: null, ts: stored.ts, lc: stored.ts };
+            sqlDP.lastLogTime = stored.ts;
+        }
+        else if (before) {
+            sqlDP.state = { ...before };
+            sqlDP.lastLogTime = before.ts;
+        }
+        if (isLost) {
+            this.pushHistory(id, { val: null, ts: since, lc: since, ack: true, q: 0x40, from });
+        }
+        // The time between the changes is known, so nothing has to wait for it. Only the last one may still be unstable
+        const { debounceTime } = config;
+        const states = debounceTime ? (0, redundancy_1.removeUnstable)(missing, debounceTime) : missing;
+        const last = states.pop();
+        config.debounceTime = 0;
+        states.forEach(state => this.pushHistory(id, state));
+        config.debounceTime = debounceTime;
+        if (last) {
+            this.pushHistory(id, last);
+        }
+        else if (isEnded || isLost) {
+            // Nothing has changed since then, so the value is still the same. Without it the null would last until the
+            // next change
+            const state = await this.getForeignStateAsync(sqlDP.realId).catch(() => null);
+            if (state && state.val !== null && this.sqlDPs[id] === sqlDP && (sqlDP.lastLogTime ?? 0) <= now) {
+                const current = { ...state, ts: now, lc: now, from };
+                sqlDP.state = { ...current };
+                sqlDP.lastLogTime = now;
+                this.pushHelper(id, current);
+            }
+        }
+        // writing takes some time, and new values arrive meanwhile
+        await new Promise(resolve => setImmediate(resolve));
     }
     async main() {
         this.setConnected(false);
@@ -5285,7 +5467,7 @@ class SqlAdapter extends adapter_core_1.Adapter {
         // set default history if not yet set
         try {
             const obj = await this.getForeignObjectAsync('system.config');
-            if (obj?.common && !obj.common.defaultHistory) {
+            if (obj?.common && !obj.common.defaultHistory && (0, redundancy_1.getPair)(this)?.role !== 'slave') {
                 obj.common.defaultHistory = this.namespace;
                 await this.setForeignObjectAsync('system.config', obj);
                 this.log.info(`Set default history instance to "${this.namespace}"`);
@@ -5394,6 +5576,12 @@ class SqlAdapter extends adapter_core_1.Adapter {
                             }
                         }
                     }
+                    const remembered = (0, redundancy_1.getPair)(this)?.takeChanges?.() ?? {};
+                    for (const [id, { realId, config }] of Object.entries(this.sqlDPs)) {
+                        if (config && remembered[realId]) {
+                            this.#remembered.set(id, remembered[realId]);
+                        }
+                    }
                     if (this.config.writeNulls) {
                         this.writeNulls();
                     }
@@ -5414,8 +5602,9 @@ class SqlAdapter extends adapter_core_1.Adapter {
                     this.log.debug('Initialization done');
                     this.setConnected(true);
                     this.processStartValues();
+                    this.#storingRemembered = this.#storeAllRemembered();
                     // store all buffered data every 10 minutes to not lost the data
-                    this.bufferChecker = setInterval(() => this.storeCached(), 10 * 60000);
+                    this.bufferChecker = setInterval(() => this.storeCached(), STORE_INTERVAL);
                     if (this.#writeWindowOn()) {
                         this.#writeWindowTimer = setInterval(() => this.#writeWindow(), this.config.pgWriteWindow);
                     }
