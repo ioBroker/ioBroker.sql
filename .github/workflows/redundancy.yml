@@ -1,0 +1,35 @@
+# Offers sql of the branch for redundant pairs as one file to install on real hosts, see doc/redundancy.md of js-controller
+name: Redundancy
+on:
+  push:
+    branches:
+      - feature/redundancy
+  workflow_dispatch:
+
+concurrency:
+  group: redundancy-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    name: Pack sql
+    if: github.repository == 'ioBroker/ioBroker.sql'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+
+      - name: Pack
+        run: npm pack --ignore-scripts
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sql
+          path: iobroker.sql-*.tgz
+          retention-days: 30
