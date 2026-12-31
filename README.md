@@ -283,14 +283,19 @@ Structure:
 
 In a [redundant pair](https://github.com/ioBroker/ioBroker.js-controller/blob/master/doc/redundancy.md) the instance also runs on the second host. What it does there depends on the database:
 
-| Database                                                        | Second host                                                     | After a takeover                                                                          |
-| --------------------------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| On every host its own one: the host is `localhost`, or a socket | Writes all values into its own database, all the time           | Nothing is missing on the new master. The other database has no values of the time its host was off, or the instance was restarted |
-| A common one on another computer                                | Keeps the changes of the last 20 minutes in memory              | Adds the values that the former master had not written yet                                |
-| SQLite                                                          | As above. js-controller copies the file, if it is up to 64 MB   | As above                                                                                  |
-| MySQL in Docker, started by this adapter                        | As above. The container only runs on the master                 | Has the values of the last 20 minutes and the ones this host has written as master        |
+| Database                                | Second host                                           | After a takeover                                           |
+| --------------------------------------- | ----------------------------------------------------- | ---------------------------------------------------------- |
+| Every host has its own one, see below   | Writes all values into its own database, all the time | Nothing is missing                                         |
+| A common one, e.g. on a NAS             | Keeps the changes of the last 20 minutes in memory    | Adds the values that the former master had not written yet |
 
-Values that a script writes with `storeState` or `update` only reach the master. They are missing in the own database of the other host.
+Every host has its own database
+
+- with SQLite, except if the file is on a network drive
+- with MySQL in Docker that is started by this adapter. The container runs on both hosts then
+- if the host is `localhost`, `127.0.0.1` or a socket
+- if host, port, socket or database name are different on both hosts. Admin has a field for each host in the settings of the instance for the redundancy
+
+js-controller keeps these databases the same: if a host was off, the instance gets the values of this time from the other host as soon as both are there. The first time it gets everything. The hosts can even have different types of databases. `storeState`, `update`, `delete`, `deleteRange`, `deleteAll`, `destroy` and the cleanup of the data browser change both databases. Changes with your own SQL (`query`) or with other programs only change the one they are made in.
 
 ## Messages for scripts and AI agents
 `sendTo('sql.0', 'help', {})` answers `{help, commands}`: a description of all messages and of the tables for AI agents (e.g. ioBroker.pi-agent) and script authors, and the list of all commands with `write: true` for the ones that change something.
@@ -730,7 +735,7 @@ cd src-admin && npm start   # development server on http://localhost:4173
 ## Changelog
 ### **WORK IN PROGRESS**
 * (@GermanBluefox) Redundant pair of js-controller: supports the mode `warm`. The instance already runs on the second host and takes over within a few seconds
-* (@GermanBluefox) Redundant pair with a database on every host (`localhost` or a socket): the instance on the second host writes into its own database all the time
+* (@GermanBluefox) Redundant pair with a database on every host (SQLite, MySQL in Docker, `localhost`, or another address for each host): the instance on the second host writes into its own database all the time, and both databases are kept the same
 * (@GermanBluefox) Redundant pair with a common database: after a takeover the new master adds the values that the former one had only in its memory
 
 ### 4.10.0 (2026-12-26)

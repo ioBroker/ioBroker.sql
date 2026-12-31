@@ -49,6 +49,8 @@ import { type DbLogin, readDbLogin, usesStoredCredential, watchDbLogin } from '.
 import { pickRowByName } from './lib/names';
 import { dockerTcpPorts, registerTcpPorts } from './lib/usedResources';
 import { getPair, hasOwnDatabase, planReplay, removeUnstable, type RememberedChanges } from './lib/redundancy';
+import { SqlRecordStore, getChange } from './lib/recordStore';
+import { isOnNetworkDrive } from './lib/networkDrive';
 import { statementToString } from './lib/statement';
 import { quotePgIdentifier } from './lib/sql-string';
 import {
@@ -152,6 +154,15 @@ type SQLFunc = {
         start?: number,
         end?: number,
     ) => SqlStatement;
+    deleteMarkers: (
+        dbName: string,
+        table: TableName,
+        index: number,
+        quality: number,
+        start: number,
+        end: number,
+    ) => SqlStatement;
+    getCounterRows: (dbName: string, index: number, start: number, end: number, limit: number) => SqlStatement;
     update: (
         dbName: string,
         index: number,
@@ -187,6 +198,8 @@ const SQLFuncs: Record<DbType, SQLFunc> = {
         getCounterDiff: MSSQL.getCounterDiff,
         getHistory: MSSQL.getHistory,
         deleteFromTable: MSSQL.deleteFromTable,
+        deleteMarkers: MSSQL.deleteMarkers,
+        getCounterRows: MSSQL.getCounterRows,
         update: MSSQL.update,
         getRawEntries: MSSQL.getRawEntries,
         getRawEntriesCount: MSSQL.getRawEntriesCount,
@@ -209,6 +222,8 @@ const SQLFuncs: Record<DbType, SQLFunc> = {
         getCounterDiff: MySQL.getCounterDiff,
         getHistory: MySQL.getHistory,
         deleteFromTable: MySQL.deleteFromTable,
+        deleteMarkers: MySQL.deleteMarkers,
+        getCounterRows: MySQL.getCounterRows,
         update: MySQL.update,
         getRawEntries: MySQL.getRawEntries,
         getRawEntriesCount: MySQL.getRawEntriesCount,
@@ -232,6 +247,8 @@ const SQLFuncs: Record<DbType, SQLFunc> = {
         getHistory: PostgreSQL.getHistory,
         getAggregatedHistory: PostgreSQL.getAggregatedHistory,
         deleteFromTable: PostgreSQL.deleteFromTable,
+        deleteMarkers: PostgreSQL.deleteMarkers,
+        getCounterRows: PostgreSQL.getCounterRows,
         update: PostgreSQL.update,
         getRawEntries: PostgreSQL.getRawEntries,
         getRawEntriesCount: PostgreSQL.getRawEntriesCount,
@@ -254,6 +271,8 @@ const SQLFuncs: Record<DbType, SQLFunc> = {
         getCounterDiff: SQLite.getCounterDiff,
         getHistory: SQLite.getHistory,
         deleteFromTable: SQLite.deleteFromTable,
+        deleteMarkers: SQLite.deleteMarkers,
+        getCounterRows: SQLite.getCounterRows,
         update: SQLite.update,
         getRawEntries: SQLite.getRawEntries,
         getRawEntriesCount: SQLite.getRawEntriesCount,
@@ -323,6 +342,10 @@ function isEqual(a: any, b: any): boolean {
 const STAT_TABLES: StatTableName[] = ['ts_number', 'ts_string', 'ts_bool', 'ts_counter'];
 
 const MAX_TASKS = 100;
+/** Sender of the messages the other host of a redundant pair has got. Nobody waits for an answer */
+const OTHER_HOST = 'otherHost';
+/** Settings that say which database is used. If one of them is different on both hosts, each one has its own database */
+const DATABASE_SETTINGS = ['host', 'port', 'socketPath', 'dbname'];
 /** How often all buffered values are written, ms */
 const STORE_INTERVAL = 10 * 60_000;
 /** Milliseconds a pooled connection may be idle before it is replaced (`max_age` of the pool) */
@@ -492,6 +515,8 @@ export class SqlAdapter extends Adapter {
      * come to its end
      */
     readonly #remembered = new Map<string, RememberedChanges>();
+    /** Each host of the redundant pair has a database of its own, and also the slave writes into it */
+    #isOwnDatabase = false;
     /** Set while the remembered changes are being stored */
     #storingRemembered: Promise<void> | null = null;
 
@@ -676,6 +701,9 @@ export class SqlAdapter extends Adapter {
                 void this.#waitForRemembered().then(() => this.finish(callback));
             },
         });
+        const answer = this.sendTo?.bind(this) as (...args: unknown[]) => unknown;
+        this.sendTo = ((to: string, ...args: unknown[]) =>
+            to === OTHER_HOST ? undefined : answer(to, ...args)) as typeof this.sendTo;
     }
 
     /**
@@ -1898,6 +1926,11 @@ export class SqlAdapter extends Adapter {
             this.log.warn(`Cannot process "${msg.command}": the adapter is not initialized yet`);
             this.sendTo(msg.from, msg.command, notInitialized, msg.callback);
             return;
+        }
+
+        const change = this.#isOwnDatabase && msg.from !== OTHER_HOST ? getChange(msg.command, msg.message) : null;
+        if (change) {
+            getPair(this)?.changeRecords?.(change);
         }
 
         if (msg.command === 'help') {
@@ -5672,7 +5705,9 @@ export class SqlAdapter extends Adapter {
      *
      * @param victims the datapoints to remove
      */
-    async #deleteDatapoints(victims: DatapointStat[]): Promise<{ datapoints: number; rows: number }> {
+    async #deleteDatapoints(
+        victims: Pick<DatapointStat, 'index' | 'count'>[],
+    ): Promise<{ datapoints: number; rows: number }> {
         const client = await new Promise<SQLClient>((resolve, reject) =>
             this.borrowClientFromPool((err, c) => {
                 if (err || !c) {
@@ -5759,6 +5794,10 @@ export class SqlAdapter extends Adapter {
                 }
 
                 const deleted = await this.#deleteDatapoints(victims);
+                if (this.#isOwnDatabase && victims.length) {
+                    const names = victims.map(({ id }) => id);
+                    getPair(this)?.changeRecords?.({ command: 'deleteDatapoints', message: names });
+                }
                 this.log.info(
                     `Cleanup removed ${deleted.rows} values of ${deleted.datapoints} datapoint(s) that are not logged any more`,
                 );
@@ -6340,20 +6379,15 @@ export class SqlAdapter extends Adapter {
      */
     async #prepareForPair(): Promise<void> {
         const pair = getPair(this);
+        this.#isOwnDatabase = !!pair?.syncRecords && !!pair.role && pair.role !== 'single' && this.#hasOwnDatabase();
         if (pair?.role === 'slave') {
-            const { dockerMysql, dbtype, host, socketPath } = this.config;
-            const isServer = dbtype !== 'sqlite';
-            if (
-                pair.receiveCommands &&
-                isServer &&
-                hasOwnDatabase({
-                    host,
-                    socketPath: dbtype === 'mysql' ? socketPath : undefined,
-                    isInDocker: dockerMysql?.enabled,
-                })
-            ) {
-                pair.receiveCommands();
+            const { dockerMysql, dbtype } = this.config;
+            if (this.#isOwnDatabase) {
+                pair.receiveCommands?.();
                 this.log.info('This host is the slave of the redundant pair and writes into its own database too');
+                if (dockerMysql?.enabled) {
+                    await pair.startContainers?.();
+                }
                 return;
             }
             await pair.rememberChanges?.();
@@ -6364,6 +6398,117 @@ export class SqlAdapter extends Adapter {
             await importDriver(driver).catch(() => undefined);
         }
         await pair?.whenActive?.();
+    }
+
+    /** Whether each host of the redundant pair has a database of its own */
+    #hasOwnDatabase(): boolean {
+        const { dockerMysql, dbtype, host, socketPath, fileName } = this.config;
+        if (dockerMysql?.enabled) {
+            return true;
+        }
+        if (dbtype === 'sqlite') {
+            // only one process may write into the same file
+            return !isOnNetworkDrive(this.getSqlLiteDir(fileName));
+        }
+        return (
+            hasOwnDatabase({ host, socketPath: dbtype === 'mysql' ? socketPath : undefined }) ||
+            DATABASE_SETTINGS.some(setting => getPair(this)?.isHostSpecific?.(setting))
+        );
+    }
+
+    /**
+     * Execute a statement
+     *
+     * @param statement the statement
+     * @returns the rows
+     */
+    #execute<T>(statement: SqlStatement): Promise<T[]> {
+        this.#debugStatement(statement);
+        return new Promise((resolve, reject) =>
+            this.borrowClientFromPool((err, client) => {
+                if (err || !client) {
+                    this.returnClientToPool(client);
+                    return reject(err || new Error('No client'));
+                }
+                client.execute<T>(statement, (err, rows) => {
+                    this.returnClientToPool(client);
+                    if (err) {
+                        reject(err);
+                    } else {
+                        resolve(rows || []);
+                    }
+                });
+            }),
+        );
+    }
+
+    /** Get the access to the values of this host for the other host of the redundant pair */
+    #createRecordStore(): SqlRecordStore {
+        const isPending = (id: string): boolean => Object.keys(this.sqlDPs[id]?.inFlight || {}).length > 0;
+        return new SqlRecordStore({
+            ownSource: `system.adapter.${this.namespace}`,
+            getDbName: () => this.config.dbname,
+            ignoresDuplicates: () => this.config.dbtype !== 'mssql',
+            getStatements: () => this.sqlFuncs!,
+            execute: statement => this.#execute(statement),
+            flush: async name => {
+                await new Promise<void>((resolve, reject) =>
+                    this.storeCached(name, err => (err ? reject(err) : resolve())),
+                );
+                for (let i = 0; i < 100 && isPending(name); i++) {
+                    await new Promise(resolve => setTimeout(resolve, 50));
+                }
+            },
+            getOldestPending: () => {
+                const rows = Object.values(this.sqlDPs).flatMap(({ list, inFlight }) => [
+                    ...(list?.slice(0, 1) ?? []),
+                    ...Object.values(inFlight ?? {}).flatMap(part => part.slice(0, 1)),
+                ]);
+                return rows.length ? Math.min(...rows.map(({ state }) => state.ts)) : null;
+            },
+            getDatapoint: async (name, type) => {
+                this.sqlDPs[name] ||= { realId: name } as SQLPointConfig;
+                await new Promise<void>((resolve, reject) =>
+                    this.getId(name, type, err => (err ? reject(err) : resolve())),
+                );
+                const { index, type: ownType } = this.sqlDPs[name];
+                return { index, type: ownType };
+            },
+            getSource: async name => {
+                if (!this.from[name]) {
+                    await new Promise<void>((resolve, reject) =>
+                        this.getFrom(name, err => (err ? reject(err) : resolve())),
+                    );
+                }
+                return this.from[name];
+            },
+            insert: (name, rows) =>
+                new Promise((resolve, reject) =>
+                    this.pushValuesIntoDB(name, rows as InsertRow[], (err, unwritten) =>
+                        err || unwritten?.length ? reject(err || this.#unreachableError()) : resolve(),
+                    ),
+                ),
+            process: async ({ command, message }) => {
+                if (command === 'deleteDatapoints') {
+                    await this.#deleteDatapointsByName(message);
+                } else {
+                    this.processMessage({ command, message, from: OTHER_HOST } as ioBroker.Message);
+                }
+            },
+        });
+    }
+
+    /**
+     * Delete datapoints that the other host has deleted
+     *
+     * @param names their names
+     */
+    async #deleteDatapointsByName(names: string[]): Promise<void> {
+        const rows = await this.#execute<{ id: number; name: string }>(this.sqlFuncs!.getIdSelect(this.config.dbname));
+        const victims = rows.filter(({ name }) => names.includes(name) && !this.sqlDPs[name]?.config);
+        await this.#deleteDatapoints(victims.map(({ id }) => ({ index: id, count: 0 })));
+        // a new datapoint of the same name gets another number
+        victims.forEach(({ name }) => delete this.sqlDPs[name]);
     }
 
     /**
@@ -6379,23 +6524,8 @@ export class SqlAdapter extends Adapter {
     ): Promise<Map<string, { ts: number | null; nullTs: number | null }>> {
         const result = new Map<string, { ts: number | null; nullTs: number | null }>();
         for (const type of [0, 1, 2] as const) {
-            const query = this.sqlFuncs!.getLastTimestamps(this.config.dbname, dbNames[type], type, start, end);
-            this.#debugStatement(query);
-            const rows = await new Promise<{ name: string; ts: unknown; null_ts: unknown }[]>((resolve, reject) =>
-                this.borrowClientFromPool((err, client) => {
-                    if (err || !client) {
-                        this.returnClientToPool(client);
-                        return reject(err || new Error('No client'));
-                    }
-                    client.execute<{ name: string; ts: unknown; null_ts: unknown }>(query, (err, rows) => {
-                        this.returnClientToPool(client);
-                        if (err) {
-                            reject(err);
-                        } else {
-                            resolve(rows || []);
-                        }
-                    });
-                }),
+            const rows = await this.#execute<{ name: string; ts: unknown; null_ts: unknown }>(
+                this.sqlFuncs!.getLastTimestamps(this.config.dbname, dbNames[type], type, start, end),
             );
             // PostgreSQL and MSSQL return a BIGINT as text
             const toTs = (value: unknown): number | null => (value ? Number(value) : null);
@@ -6473,9 +6603,8 @@ export class SqlAdapter extends Adapter {
         const maxMissingTime = (config.maxLength ? STORE_INTERVAL : 0) + 60_000;
         const { before, missing, gapEnd } = planReplay(remembered, stored.ts, maxMissingTime, now);
         const from = `system.adapter.${this.namespace}`;
-        // A database in Docker only runs on the master, and at the shared address there is always the one of the master. So
-        // it has nothing of the time before
-        const isOther = !!this.config.dockerMysql?.enabled || this.config.host === getPair(this)?.sharedAddress;
+        // at the shared address there is always the database of the master, so this one has nothing of the time before
+        const isOther = this.config.host === getPair(this)?.sharedAddress;
         const isUnknown = isOther && (stored.ts ?? 0) < since;
         const isEnded = stored.ts !== null && stored.ts === stored.nullTs && this.config.writeNulls;
         const isLost = (gapEnd !== null || isUnknown) && this.config.writeNulls;
@@ -6693,6 +6822,9 @@ export class SqlAdapter extends Adapter {
                     this.setConnected(true);
                     this.processStartValues();
                     this.#storingRemembered = this.#storeAllRemembered();
+                    if (this.#isOwnDatabase) {
+                        getPair(this)?.syncRecords?.(this.#createRecordStore());
+                    }
 
                     // store all buffered data every 10 minutes to not lost the data
                     this.bufferChecker = setInterval(() => this.storeCached(), STORE_INTERVAL);

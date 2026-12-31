@@ -37,13 +37,16 @@ describe('Test redundancy: own or common database', function () {
     });
 
     /** Start on the slave, and return what the adapter asked js-controller for */
-    async function start(config) {
+    async function start(config, specific) {
         const adapter = createAdapter();
         const steps = [];
         adapter.config = config;
         adapter.redundancy = {
             role: 'slave',
             receiveCommands: () => steps.push('receiveCommands'),
+            startContainers: async () => steps.push('startContainers'),
+            syncRecords: () => {},
+            isHostSpecific: setting => !!specific?.includes(setting),
             rememberChanges: async () => steps.push('rememberChanges'),
             whenActive: async () => steps.push('whenActive'),
         };
@@ -59,16 +62,21 @@ describe('Test redundancy: own or common database', function () {
             await start({ dbtype: 'mysql', host: '', socketPath: '/run/mysqld/mysqld.sock' }),
             steps,
         );
+        assert.deepStrictEqual(await start({ dbtype: 'sqlite', fileName: '/tmp/sqlite.db' }), steps);
+        // the user has set another address for each host
+        assert.deepStrictEqual(await start({ dbtype: 'mssql', host: '192.168.1.11' }, ['host']), steps);
+        assert.deepStrictEqual(await start({ dbtype: 'mysql', host: 'localhost', dockerMysql: { enabled: true } }), [
+            'receiveCommands',
+            'startContainers',
+            'main',
+        ]);
     });
 
     it('the slave waits if there is only one', async function () {
         const steps = ['rememberChanges', 'whenActive', 'main'];
         assert.deepStrictEqual(await start({ dbtype: 'postgresql', host: '192.168.1.5' }), steps);
-        assert.deepStrictEqual(await start({ dbtype: 'sqlite', host: 'localhost' }), steps);
-        assert.deepStrictEqual(
-            await start({ dbtype: 'mysql', host: 'localhost', dockerMysql: { enabled: true } }),
-            steps,
-        );
+        // another user, but the same database
+        assert.deepStrictEqual(await start({ dbtype: 'postgresql', host: '192.168.1.5' }, ['user']), steps);
         // the setting of the socket is only used for MySQL
         assert.deepStrictEqual(
             await start({ dbtype: 'mssql', host: 'db', socketPath: '/run/mysqld/mysqld.sock' }),

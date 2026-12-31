@@ -302,6 +302,40 @@ export function getHistory(
     return query;
 }
 
+/**
+ * The values of a counter in the order of their time. Their table has no sources and no quality
+ *
+ * @param _dbName name of the database
+ * @param index number of the datapoint
+ * @param start time of the first one
+ * @param end time of the last one
+ * @param limit number of values at most
+ */
+export function getCounterRows(_dbName: string, index: number, start: number, end: number, limit: number): string {
+    return `SELECT ts, val FROM ts_counter WHERE id=${index} AND ts>=${start} AND ts<=${end} ORDER BY ts LIMIT ${limit};`;
+}
+
+/**
+ * Remove the `null` an instance has written at its start and its end
+ *
+ * @param _dbName name of the database
+ * @param table the table
+ * @param index number of the datapoint
+ * @param quality quality of these values
+ * @param start time of the first one
+ * @param end time of the last one
+ */
+export function deleteMarkers(
+    _dbName: string,
+    table: TableName,
+    index: number,
+    quality: number,
+    start: number,
+    end: number,
+): string {
+    return `DELETE FROM ${table} WHERE id=${index} AND ts>=${start} AND ts<=${end} AND val IS NULL AND q=${quality};`;
+}
+
 export function deleteFromTable(
     _dbName: string,
     table: TableName,

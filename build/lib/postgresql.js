@@ -17,6 +17,8 @@ exports.getCounterDiff = getCounterDiff;
 exports.getHistory = getHistory;
 exports.getAggregatedHistory = getAggregatedHistory;
 exports.toAggregationInput = toAggregationInput;
+exports.getCounterRows = getCounterRows;
+exports.deleteMarkers = deleteMarkers;
 exports.deleteFromTable = deleteFromTable;
 exports.deleteDatapoint = deleteDatapoint;
 exports.update = update;
@@ -369,6 +371,31 @@ function toAggregationInput(rows, aggregate) {
         }
     }
     return { data, stored };
+}
+/**
+ * The values of a counter in the order of their time. Their table has no sources and no quality
+ *
+ * @param _dbName name of the database
+ * @param index number of the datapoint
+ * @param start time of the first one
+ * @param end time of the last one
+ * @param limit number of values at most
+ */
+function getCounterRows(_dbName, index, start, end, limit) {
+    return `SELECT ts, val FROM ts_counter WHERE id=${index} AND ts>=${start} AND ts<=${end} ORDER BY ts LIMIT ${limit};`;
+}
+/**
+ * Remove the `null` an instance has written at its start and its end
+ *
+ * @param _dbName name of the database
+ * @param table the table
+ * @param index number of the datapoint
+ * @param quality quality of these values
+ * @param start time of the first one
+ * @param end time of the last one
+ */
+function deleteMarkers(_dbName, table, index, quality, start, end) {
+    return `DELETE FROM ${table} WHERE id=${index} AND ts>=${start} AND ts<=${end} AND val IS NULL AND q=${quality};`;
 }
 function deleteFromTable(_dbName, table, index, start, end) {
     let query = `DELETE FROM ${table} WHERE`;

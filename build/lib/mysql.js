@@ -15,6 +15,8 @@ exports.getFromSelect = getFromSelect;
 exports.getFromInsert = getFromInsert;
 exports.getCounterDiff = getCounterDiff;
 exports.getHistory = getHistory;
+exports.getCounterRows = getCounterRows;
+exports.deleteMarkers = deleteMarkers;
 exports.deleteFromTable = deleteFromTable;
 exports.deleteDatapoint = deleteDatapoint;
 exports.update = update;
@@ -344,6 +346,31 @@ function getHistory(dbName, table, options) {
     }
     query += ';';
     return { sql: query, params };
+}
+/**
+ * The values of a counter in the order of their time. Their table has no sources and no quality
+ *
+ * @param dbName name of the database
+ * @param index number of the datapoint
+ * @param start time of the first one
+ * @param end time of the last one
+ * @param limit number of values at most
+ */
+function getCounterRows(dbName, index, start, end, limit) {
+    return `SELECT ts, val FROM \`${dbName}\`.ts_counter WHERE id=${index} AND ts>=${start} AND ts<=${end} ORDER BY ts LIMIT ${limit};`;
+}
+/**
+ * Remove the `null` an instance has written at its start and its end
+ *
+ * @param dbName name of the database
+ * @param table the table
+ * @param index number of the datapoint
+ * @param quality quality of these values
+ * @param start time of the first one
+ * @param end time of the last one
+ */
+function deleteMarkers(dbName, table, index, quality, start, end) {
+    return `DELETE FROM \`${dbName}\`.${table} WHERE id=${index} AND ts>=${start} AND ts<=${end} AND val IS NULL AND q=${quality};`;
 }
 function deleteFromTable(dbName, table, index, start, end) {
     let sql = `DELETE FROM \`${dbName}\`.${table} WHERE id=?`;

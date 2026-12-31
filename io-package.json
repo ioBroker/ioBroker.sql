@@ -192,7 +192,19 @@
         "warm"
       ],
       "mode": "warm",
+      "hostSpecific": [
+        "host",
+        "port",
+        "socketPath",
+        "dbname",
+        "credentialId",
+        "user",
+        "password"
+      ],
       "files": [
+        "sqlite"
+      ],
+      "ownFiles": [
         "sqlite"
       ]
     },

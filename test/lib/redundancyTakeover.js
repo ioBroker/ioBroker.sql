@@ -35,7 +35,7 @@ function prepare(config, custom, states, type) {
             ),
         getForeignState: (id, cb) => setImmediate(() => cb(null, structuredClone(states[id]))),
         getForeignStateAsync: async id => structuredClone(states[id]),
-        sendTo: (_from, _command, message, callback) => callback(message),
+        sendTo: (_from, _command, message, callback) => callback?.(message),
     });
     return adapter;
 }
@@ -242,6 +242,230 @@ exports.register = (name, getConfig) => {
                 [null, 2],
             );
             assert.ok(values[3][0] >= values[2][0], 'the value comes after the end');
+        });
+    });
+
+    describe(`Test redundancy: a database on each host with ${name}`, function () {
+        this.timeout(120_000);
+        let config;
+        let a;
+        let b;
+        let id;
+        let now;
+        const started = [];
+        let counter = 0;
+
+        before(async function () {
+            config = await getConfig();
+            if (!config) {
+                this.skip();
+            }
+        });
+
+        beforeEach(async function () {
+            now = Date.now();
+            id = `javascript.0.sync${now}_${counter++}`;
+        });
+
+        afterEach(async function () {
+            for (const adapter of started.splice(0)) {
+                await stop(adapter);
+            }
+        });
+
+        const stop = adapter => new Promise(resolve => adapter.options.unload(resolve));
+
+        /**
+         * Start the instance on one of the hosts
+         *
+         * @param host name of the host, it is part of the name of its database
+         * @param settings settings of the datapoint
+         * @param state the current state
+         */
+        async function start(host, settings = {}, state = change(now - 1, 1)) {
+            const own = config.fileName
+                ? { fileName: config.fileName.replace('.db', `_${host}.db`) }
+                : { dbname: `${config.dbname}_${host}` };
+            const adapter = prepare({ ...config, ...own }, { [id]: settings }, { [id]: state }, typeof state.val);
+            started.push(adapter);
+            adapter.changes = [];
+            adapter.steps = [];
+            adapter.redundancy = {
+                role: host === 'a' ? 'master' : 'slave',
+                sharedAddress: '192.0.2.1',
+                receiveCommands: () => adapter.steps.push('receiveCommands'),
+                rememberChanges: async () => adapter.steps.push('rememberChanges'),
+                whenActive: async () => adapter.steps.push('whenActive'),
+                takeChanges: () => ({}),
+                isHostSpecific: setting => setting === 'dbname',
+                syncRecords: store => (adapter.store = store),
+                changeRecords: item => adapter.changes.push(JSON.parse(JSON.stringify(item))),
+            };
+            await adapter.options.ready();
+            await waitFor(() => adapter.store, 'connection');
+            await waitFor(() => isWritten(adapter), 'values of the start');
+            assert.deepStrictEqual(adapter.steps, host === 'a' ? ['whenActive'] : ['receiveCommands']);
+            return adapter;
+        }
+
+        /** Do what js-controller does with everything one host is missing */
+        async function sync(from, to, start = 0, end = Date.now(), limit = 3) {
+            const json = value => JSON.parse(JSON.stringify(value));
+            for (const series of json(await from.store.getSeries()).filter(item => item.name === id)) {
+                let first = start;
+                for (let isFirst = true; ; isFirst = false) {
+                    const values = json(await from.store.read(series.id, first, end, limit));
+                    if (values.length) {
+                        isFirst && (await to.store.beforeFill(series, start, end));
+                        await to.store.write(series, values);
+                    }
+                    if (values.length < limit) {
+                        break;
+                    }
+                    first = values.at(-1).ts > first ? values.at(-1).ts : first + 1;
+                }
+            }
+            await waitFor(() => isWritten(to), 'values of the other host');
+        }
+
+        const send = (adapter, states) =>
+            states.forEach(state => adapter.options.stateChange(id, structuredClone(state)));
+        const raw = (adapter, name = id) =>
+            new Promise(resolve =>
+                adapter.processMessage({
+                    command: 'getRawEntries',
+                    message: { id: name, sort: 'asc', limit: 5000 },
+                    from: 'test',
+                    callback: ({ result }) =>
+                        resolve((result || []).map(row => ({ ...row, ack: !!row.ack, val: row.val }))),
+                }),
+            );
+        const noErrors = adapter =>
+            assert.deepStrictEqual(
+                adapter.logs.filter(line => /^(error|warn)/.test(line)),
+                [],
+            );
+
+        it('gives the other host everything, also what is only in the memory', async function () {
+            const states = [1, 2, 3, 4, 5, 6, 7, 8].map(i => change(now - 60_000 + i * 1_000, i));
+            a = await start('a', { maxLength: 5 });
+            // the very first value of a datapoint is stored without its source, if that is a new one
+            send(a, states.slice(0, 1));
+            await waitFor(() => a.sqlDPs[id].index !== undefined, 'number of the datapoint');
+            send(a, states.slice(1, 2));
+            await waitFor(() => a.from[states[0].from], 'number of the source');
+            send(a, states.slice(2));
+            b = await start('b');
+            await sync(a, b);
+            const values = await raw(b);
+            assert.deepStrictEqual(values, await raw(a));
+            assert.deepStrictEqual(
+                values.filter(({ val }) => val !== null).map(({ ts, val, ack }) => [ts, val, ack]),
+                states.map(({ ts, val, ack }) => [ts, val, ack]),
+            );
+            assert.strictEqual(values.findLast(({ val }) => val === 8).from, states[0].from);
+            // nothing changes if it is done again
+            await sync(a, b);
+            assert.deepStrictEqual(await raw(b), values);
+            noErrors(a);
+            noErrors(b);
+        });
+
+        it('fills the time a host was off, without its own end and start', async function () {
+            const at = seconds => now + seconds * 1_000;
+            a = await start('a');
+            b = await start('b');
+            send(a, [change(at(1), 1), change(at(2), 2)]);
+            send(b, [change(at(1), 1), change(at(2), 2)]);
+            await waitFor(() => isWritten(b), 'the first values');
+            await stop(started.pop());
+            const begin = await raw(a);
+            send(a, [change(at(3), 3), change(at(4), 4)]);
+            b = await start('b');
+            send(a, [change(at(5), 5)]);
+            send(b, [change(at(5), 5)]);
+            await waitFor(() => isWritten(a) && isWritten(b), 'the last values');
+            await sync(a, b, now - 1_000, at(4.5));
+            const values = (await raw(b)).filter(({ ts }) => ts > now);
+            assert.deepStrictEqual(
+                values.filter(({ val }) => val !== null).map(({ val }) => val),
+                [1, 2, 3, 4, 5],
+            );
+            const nulls = list => list.filter(({ val }) => val === null).length;
+            assert.strictEqual(nulls(await raw(b)), nulls(begin), 'only the start of the other host is left');
+            noErrors(b);
+        });
+
+        it('stores texts, logical values and counters', async function () {
+            for (const [val, others] of [
+                ['a', ["it's", '1.5', 'ü']],
+                [true, [false, true]],
+            ]) {
+                id = `javascript.0.sync${now}_${counter++}`;
+                const states = [val, ...others].map((item, i) => change(now - 10_000 + i * 1_000, item));
+                a = await start('a', {}, states[0]);
+                send(a, states);
+                b = await start('b', {}, states[0]);
+                await sync(a, b);
+                assert.deepStrictEqual(await raw(b), await raw(a));
+            }
+            id = `javascript.0.sync${now}_${counter++}`;
+            a = await start('a', { counter: true });
+            send(a, [change(now - 5_000, 10), change(now - 4_000, 20), change(now - 3_000, 3), change(now - 2_000, 8)]);
+            b = await start('b', { counter: true });
+            await sync(a, b);
+            const resets = async adapter => {
+                const index = adapter.sqlDPs[id].index;
+                const query = adapter.sqlFuncs.getCounterRows(adapter.config.dbname, index, 0, Date.now(), 100);
+                const rows = await new Promise((resolve, reject) =>
+                    adapter.borrowClientFromPool((_, client) =>
+                        client.execute(query, (err, result) => {
+                            adapter.returnClientToPool(client);
+                            err ? reject(err) : resolve(result);
+                        }),
+                    ),
+                );
+                return rows.map(({ ts, val }) => [Number(ts), val]);
+            };
+            const expected = await resets(a);
+            assert.ok(expected.length, 'the counter was reset');
+            assert.deepStrictEqual(await resets(b), expected);
+            await sync(a, b);
+            assert.deepStrictEqual(await resets(b), expected);
+        });
+
+        it('does the changes of the messages on both hosts', async function () {
+            a = await start('a');
+            b = await start('b');
+            const ts = now - 50_000;
+            const tell = async (command, message) => {
+                await new Promise(resolve => a.processMessage({ command, message, from: 'test', callback: resolve }));
+                await waitFor(() => a.changes.length, command);
+                for (const item of a.changes.splice(0)) {
+                    await b.store.applyChange(item);
+                }
+                await delay(300);
+                await waitFor(() => isWritten(b), command);
+                const values = await raw(a);
+                assert.deepStrictEqual(
+                    (await raw(b)).filter(row => row.val !== null),
+                    values.filter(row => row.val !== null),
+                );
+                return values.filter(row => row.val !== null).map(row => row.val);
+            };
+            const state = (offset, val) => ({ ts: ts + offset, val, ack: true, from: 'test', q: 0 });
+            assert.deepStrictEqual(
+                await tell('storeState', { id, state: [state(0, 1), state(1_000, 2), state(2_000, 3)] }),
+                [1, 2, 3],
+            );
+            // without a time both hosts must use the same one
+            assert.deepStrictEqual(await tell('storeState', { id, state: { val: 4 } }), [1, 2, 3, 4]);
+            assert.deepStrictEqual(await tell('update', { id, state: { ts, val: 7 } }), [7, 2, 3, 4]);
+            assert.deepStrictEqual(await tell('delete', { id, state: { ts } }), [2, 3, 4]);
+            assert.deepStrictEqual(await tell('deleteRange', [{ id, start: ts, end: ts + 1_500 }]), [3, 4]);
+            assert.deepStrictEqual(await tell('deleteAll', [{ id }]), []);
+            assert.deepStrictEqual(b.changes, [], 'they do not come back');
+            noErrors(b);
         });
     });
 };
