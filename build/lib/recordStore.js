@@ -149,6 +149,10 @@ class SqlRecordStore {
         const last = end + MARKER_DELAY;
         await execute(getStatements().deleteMarkers(getDbName(), TABLES[datapoint.type], datapoint.index, MARKER_QUALITY, start, last));
     }
+    /** A new database gets everything from the other host, also on the master */
+    isNew() {
+        return this.#host.isNew();
+    }
     /**
      * Do what the other host was told with a message
      *

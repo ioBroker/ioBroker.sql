@@ -33,7 +33,6 @@ describe('Test redundancy: own or common database', function () {
         }
         assert.strictEqual(hasOwnDatabase({ socketPath: '/run/mysqld/mysqld.sock' }), true);
         // the container only runs on the master
-        assert.strictEqual(hasOwnDatabase({ host: '127.0.0.1', isInDocker: true }), false);
     });
 
     /** Start on the slave, and return what the adapter asked js-controller for */

@@ -369,6 +369,10 @@ exports.register = (name, getConfig) => {
             assert.deepStrictEqual(await raw(b), values);
             noErrors(a);
             noErrors(b);
+            // only an empty database needs everything
+            await stop(started.pop());
+            b = await start('b');
+            assert.strictEqual(b.store.isNew(), false);
         });
 
         it('fills the time a host was off, without its own end and start', async function () {

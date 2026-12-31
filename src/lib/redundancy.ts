@@ -40,6 +40,8 @@ export interface RecordStore {
     write(series: RecordedSeries, values: RecordedValue[]): Promise<void>;
     /** Until when all values are stored */
     getStoredUntil(): number;
+    /** Whether the database was empty at the start, so everything is missing */
+    isNew?(): boolean;
     /** Called before the first values of a state are written */
     beforeFill?(series: RecordedSeries, start: number, end: number): Promise<void>;
     /** Do a change of the other host */
@@ -148,9 +150,7 @@ const OWN_HOST = /^(localhost|127(\.\d{1,3}){3}|::1|\[::1])$/i;
  * @param config settings of the database
  * @param config.host address of the server, or the directory of its socket
  * @param config.socketPath path of a socket that is used instead
- * @param config.isInDocker whether the instance starts the database itself. It only does it on the master
  */
-export function hasOwnDatabase(config: { host?: string; socketPath?: string; isInDocker?: boolean }): boolean {
-    const { host, socketPath, isInDocker } = config;
-    return !isInDocker && (!!socketPath || (!!host && (OWN_HOST.test(host.trim()) || host.startsWith('/'))));
+export function hasOwnDatabase({ host, socketPath }: { host?: string; socketPath?: string }): boolean {
+    return !!socketPath || (!!host && (OWN_HOST.test(host.trim()) || host.startsWith('/')));
 }

@@ -517,6 +517,8 @@ export class SqlAdapter extends Adapter {
     readonly #remembered = new Map<string, RememberedChanges>();
     /** Each host of the redundant pair has a database of its own, and also the slave writes into it */
     #isOwnDatabase = false;
+    /** The database was empty at the start, null as long as it is not known */
+    #isNewDatabase: boolean | null = null;
     /** Set while the remembered changes are being stored */
     #storingRemembered: Promise<void> | null = null;
 
@@ -2580,6 +2582,7 @@ export class SqlAdapter extends Adapter {
                         return cb?.(err);
                     }
 
+                    this.#isNewDatabase ??= !rows?.length;
                     if (rows?.length) {
                         let id;
                         for (let r = 0; r < rows.length; r++) {
@@ -6466,6 +6469,7 @@ export class SqlAdapter extends Adapter {
                 ]);
                 return rows.length ? Math.min(...rows.map(({ state }) => state.ts)) : null;
             },
+            isNew: () => !!this.#isNewDatabase,
             getDatapoint: async (name, type) => {
                 this.sqlDPs[name] ||= { realId: name } as SQLPointConfig;
                 await new Promise<void>((resolve, reject) =>

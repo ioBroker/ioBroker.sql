@@ -69,10 +69,8 @@ const OWN_HOST = /^(localhost|127(\.\d{1,3}){3}|::1|\[::1])$/i;
  * @param config settings of the database
  * @param config.host address of the server, or the directory of its socket
  * @param config.socketPath path of a socket that is used instead
- * @param config.isInDocker whether the instance starts the database itself. It only does it on the master
  */
-function hasOwnDatabase(config) {
-    const { host, socketPath, isInDocker } = config;
-    return !isInDocker && (!!socketPath || (!!host && (OWN_HOST.test(host.trim()) || host.startsWith('/'))));
+function hasOwnDatabase({ host, socketPath }) {
+    return !!socketPath || (!!host && (OWN_HOST.test(host.trim()) || host.startsWith('/')));
 }
 //# sourceMappingURL=redundancy.js.map

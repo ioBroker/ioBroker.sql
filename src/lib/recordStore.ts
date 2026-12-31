@@ -64,6 +64,8 @@ export interface RecordStoreHost {
     flush: (name: string) => Promise<void>;
     /** Time of the oldest value that is not in the database yet, null if there is none */
     getOldestPending: () => number | null;
+    /** Whether the database was empty at the start of the instance */
+    isNew: () => boolean;
     /** Get number and type of a datapoint. It is created if it does not exist */
     getDatapoint: (name: string, type: StorageType) => Promise<{ index: number; type: StorageType }>;
     /** Get the number of a source. It is created if it does not exist */
@@ -227,6 +229,11 @@ export class SqlRecordStore implements RecordStore {
                 last,
             ),
         );
+    }
+
+    /** A new database gets everything from the other host, also on the master */
+    isNew(): boolean {
+        return this.#host.isNew();
     }
 
     /**
