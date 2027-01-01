@@ -19,7 +19,7 @@
     "Automatic": "Automatyczny",
     "Block time": "Czas blokady",
     "Boolean": "Boolean",
-    "Cancel": "Anulować",
+    "Cancel": "Odwołaj",
     "Connect through this socket instead of host and port, e.g. /var/run/mysqld/mysqld.sock": "Połącz przez to gniazdo zamiast przez host i port, np. /var/run/mysqld/mysqld.sock",
     "Counter": "Licznik",
     "Custom retention duration (days)": "Niestandardowy czas przechowywania (dni)",
