@@ -35,37 +35,37 @@ and use it in scripts. It supports SQLite, MySQL/MariaDB, PostgreSQL and Microso
 Every setting has a short explanation below its field. The sections below describe them in more detail.
 
 ## Connection Settings
-- **DB Type**: Type of the SQL DB: MySQL, PostgreSQL, MS-SQL or SQLite3
+- **Database type**: Type of the SQL DB: MySQL, PostgreSQL, MS-SQL or SQLite3
 - **Host**: IP address or host name with SQL Server. MS SQL also takes the port here (`192.168.1.5:1433`); an IPv6 address with port goes in brackets (`[2001:db8::1]:1433`)
 - **Unix socket** (MySQL only): Path of a local unix socket, e.g. `/var/run/mysqld/mysqld.sock`. When set, the adapter connects through that socket and ignores Host and Port, which are hidden. Useful when the server runs on the same machine — it is faster than TCP — and it is the only way to reach a database on the Docker host from a container on a macvlan network.
 - **Port**: Port of SQL Server. Leave it empty or 0 for the usual port of the database.
 - **Database name**: Database name. Default iobroker
-- **Login from the system credentials**: instead of entering user and password here, select a login stored centrally in the admin under Settings → Credentials (admin 7.9 or newer; the list shows the credentials of the category *Custom*). The adapter reads and decrypts it on start; if it is changed there, the instance restarts with the new login. If the credential is deleted or is not a login, the adapter does not connect. Not used with SQLite and with the MySQL Docker container. *Test connection* uses it too, but only when started from the admin.
+- **Stored credentials**: instead of entering user and password here, select a login stored centrally in the admin under Settings → Credentials (admin 7.9 or newer; the list shows the credentials of the category *Custom*). The adapter reads and decrypts it on start; if it is changed there, the instance restarts with the new login. If the credential is deleted or is not a login, the adapter does not connect. Not used with SQLite and with the MySQL Docker container. *Test connection* uses it too, but only when started from the admin.
 - **User**: Username for SQL. Must exist in the DB.
 - **Password**: Password for SQL. It is stored encrypted in ioBroker.
 - **Password confirm**: Just repeat password here.
-- **Encrypt**: Some DBs support encryption.
-- **Round real to**: Number of digits after the comma.
+- **Encrypt database connection**: Some DBs support encryption.
+- **Round values on query to (decimal places)**: Number of digits after the comma.
 - **Allow parallel requests**: Allow simultaneous SQL requests to DB.
 - **Statistics tab**: lists every ID in the database with its storage type, status (logged / logging off / state deleted), number of values, estimated size and the covered time range. The **Clean up** button first shows what would be deleted and removes it only after confirmation. States that still exist but merely have logging switched off are excluded unless you tick the checkbox, because their history is still reachable and may be wanted.
-- **Do not create database**: Activate this option if a database already created (e.g. by administrator) and the ioBroker-user does not have enough rights to create a DB.
-- **Write window (ms)**: PostgreSQL only, 0 by default. 0 writes every value at once, as before. With e.g. 500, the values of all datapoints are collected for 500 ms and written in one transaction, so 70 values per second cost 2 commits instead of 70: much less disk I/O and wear. With a window, a datapoint whose "Values kept in RAM per datapoint" is 0 also waits for the window; it is written earlier when it has more values than that setting (if above 0) or 500 values. Reads see the collected values, and a normal stop writes them; if the adapter or the host crashes, the values of up to one window are lost. If the transaction fails, every datapoint is written on its own as without the window. The window is at least 100 ms and at most 60000 ms (one minute); a smaller or larger value is raised or lowered to that.
-- **Relax PostgreSQL commit durability**: PostgreSQL only, off by default. Runs the adapter's own connections with `synchronous_commit=off`, so a commit no longer waits until the write-ahead log is flushed to disk. This strongly reduces disk I/O and wear, e.g. on SD cards and consumer SSDs. If the PostgreSQL server crashes, the values stored in the last few hundred milliseconds can be lost; unlike `fsync=off` this setting cannot corrupt the database. Other clients of the same server are not affected.
+- **Do not create database (already created)**: Activate this option if a database already created (e.g. by administrator) and the ioBroker-user does not have enough rights to create a DB.
+- **Write window (ms)**: PostgreSQL only, 0 by default. 0 writes every value at once, as before. With e.g. 500, the values of all datapoints are collected for 500 ms and written in one transaction, so 70 values per second cost 2 commits instead of 70: much less disk I/O and wear. With a window, a datapoint whose "Values in RAM per state" is 0 also waits for the window; it is written earlier when it has more values than that setting (if above 0) or 500 values. Reads see the collected values, and a normal stop writes them; if the adapter or the host crashes, the values of up to one window are lost. If the transaction fails, every datapoint is written on its own as without the window. The window is at least 100 ms and at most 60000 ms (one minute); a smaller or larger value is raised or lowered to that.
+- **Relax PostgreSQL commit durability (synchronous_commit=off)**: PostgreSQL only, off by default. Runs the adapter's own connections with `synchronous_commit=off`, so a commit no longer waits until the write-ahead log is flushed to disk. This strongly reduces disk I/O and wear, e.g. on SD cards and consumer SSDs. If the PostgreSQL server crashes, the values stored in the last few hundred milliseconds can be lost; unlike `fsync=off` this setting cannot corrupt the database. Other clients of the same server are not affected.
 - **Aggregate in PostgreSQL**: PostgreSQL only, off by default. A `getHistory` of one numeric datapoint with the aggregate `min`, `max`, `minmax`, `average` or `total` lets the database do the heavy part: per interval it sends only the first, the last, the smallest and the largest value, or the sum and the number of the values. The adapter calculates the answer from these as before, so the result is the same; a chart over a long range no longer moves every stored value to the adapter. The other aggregates are calculated by the adapter as before.
 
 ## Default Settings
-- **Debounce Time** - Protection against unstable values to make sure that only stable values are logged when the value did not change in the defined amount of Milliseconds. ATTENTION: If values change more often than this setting effectively, no value will be logged (because any value is unstable)
-- **Blocktime** - Defines for how long after storing the last value no further value is stored. When the given time in Milliseconds is over, then the next value that fulfills all other checks is logged.
+- **Debounce time (ms)** - Protection against unstable values to make sure that only stable values are logged when the value did not change in the defined amount of Milliseconds. ATTENTION: If values change more often than this setting effectively, no value will be logged (because any value is unstable)
+- **Block time (ms)** - Defines for how long after storing the last value no further value is stored. When the given time in Milliseconds is over, then the next value that fulfills all other checks is logged.
 - **Record changes only** - This function makes sure that only changed values are logged if they fulfill other checks (see below). Same values will not be logged.
-- **still record the same values (seconds)** - When using "Record changes only" you can set a time interval in seconds here after which also unchanged values will be re-logged into the DB. The maximum is 2147483 seconds (about 24.8 days). You can detect the values re-logged by the adapter with the "from" field.
-- **Minimum difference from the last value** - When using "Record changes only" you can define the required minimum difference between the new value and the last value. If this is not reached, the value is not recorded.
-- **ignore 0 or null values (==0)** - You can define if 0 or null values should be ignored.
-- **ignore values below zero (<0)** - You can define if values below zero should be ignored.
-- **Disable charting optimized logging of skipped values** - By default, the adapter tries to record the values for optimized charting. This can mean that additional values (that e.g. not fulfilled all checks above) are logged automatically. If this is not wanted, you can disable this feature.
-- **Alias-ID** - You can define an alias for the ID. This is useful if you have changed a device and want to have continuous data logging. Please consider switching to real alias States in the future!
-- **Storage retention** - How many values in the past will be stored on disk. Data are deleted when the time is reached as soon as new data should be stored for a datapoint.
-- **Maximal number of stored in RAM values** - Define how many numbers of values will be held in RAM before persisting them on disk. You can control how much I/O is done.
-- **Enable enhanced debug logs for the datapoint** - If you want to see more detailed logs for this datapoint, you can enable this option. You still need to enable "debug" loglevel for these additional values to be visible! This helps in debugging issues or understanding why the adapter is logging a value (or not).
+- **Record the same value again after (s)** - When using "Record changes only" you can set a time interval in seconds here after which also unchanged values will be re-logged into the DB. The maximum is 2147483 seconds (about 24.8 days). You can detect the values re-logged by the adapter with the "from" field.
+- **Minimum difference from the last recorded value** - When using "Record changes only" you can define the required minimum difference between the new value and the last value. If this is not reached, the value is not recorded.
+- **Ignore 0 and null values** - You can define if 0 or null values should be ignored.
+- **Ignore values below** / **Ignore values above** - Numbers below or above the given limit are not recorded. Empty = off.
+- **Disable chart-optimized recording of skipped values** - By default, the adapter tries to record the values for optimized charting. This can mean that additional values (that e.g. not fulfilled all checks above) are logged automatically. If this is not wanted, you can disable this feature.
+- **Alias ID** - You can define an alias for the ID. This is useful if you have changed a device and want to have continuous data logging. Please consider switching to real alias States in the future!
+- **Storage retention** - How long values are kept. Older values are deleted when new data is stored for a datapoint.
+- **Values in RAM per state** - Define how many numbers of values will be held in RAM before persisting them on disk. You can control how much I/O is done.
+- **Enable enhanced debug logs for the state** - If you want to see more detailed logs for this datapoint, you can enable this option. You still need to enable "debug" loglevel for these additional values to be visible! This helps in debugging issues or understanding why the adapter is logging a value (or not).
 
 Most of these values can be pre-defined in the instance settings and are then pre-filled or used for the datapoint.
 
@@ -103,7 +103,7 @@ ALTER TABLE ts_counter ALTER COLUMN val TYPE DOUBLE PRECISION USING val::text::d
 ```
 
 ### SQLite:
-Nothing to install: the database is a single file (setting *File for sqlite*, by default
+Nothing to install: the database is a single file (setting *SQLite file*, by default
 `iobroker-data/sqlite/sqlite.db` in the ioBroker folder). Include that file in your backup. SQLite writes one request after the other, so it is
 meant for a few dozen datapoints. For many datapoints or a long history use MySQL/MariaDB or PostgreSQL.
 
@@ -167,9 +167,9 @@ Structure:
 | Field | Type                                       | Description                               |
 |-------|--------------------------------------------|-------------------------------------------|
 | id    | INTEGER NOT NULL PRIMARY KEY IDENTITY(1,1) | unique ID                                 |
-| name  | varchar(255) / TEXT                        | instance of adapter, that wrote the entry |
+| name  | nvarchar(255) / TEXT                       | instance of adapter, that wrote the entry |
 
-*Note:* MS-SQL uses varchar(255), and others use TEXT
+*Note:* MS-SQL uses nvarchar(255), and others use TEXT
 
 ### Data points
 This table is a list of data points. (IDs)
@@ -186,10 +186,10 @@ Structure:
 | Field | Type                                       | Description                                     |
 |-------|--------------------------------------------|-------------------------------------------------|
 | id    | INTEGER NOT NULL PRIMARY KEY IDENTITY(1,1) | unique ID                                       |
-| name  | varchar(255) / TEXT                        | ID of variable, e.g. hm-rpc.0.JEQ283747.1.STATE |
+| name  | nvarchar(255) / TEXT                       | ID of variable, e.g. hm-rpc.0.JEQ283747.1.STATE |
 | type  | INTEGER                                    | 0 - number, 1 - string, 2 - boolean             |
 
-*Note:* MS-SQL uses varchar(255), and others use TEXT
+*Note:* MS-SQL uses nvarchar(255), and others use TEXT
 
 ### Numbers
 Values for states with type "number". **ts** means "time series".
@@ -207,12 +207,12 @@ Structure:
 |--------|--------------------------------------------|---------------------------------------------------------------------------------------------------------------------------|
 | id     | INTEGER                                    | ID of state from "Data points" table                                                                                      |
 | ts     | BIGINT / INTEGER                           | Time in ms till epoch. Can be converted to time with "new Date(ts)"                                                       |
-| val    | REAL                                       | Value                                                                                                                     |
+| val    | REAL / FLOAT / DOUBLE PRECISION            | Value                                                                                                                     |
 | ack    | BIT/BOOLEAN                                | Is acknowledged: 0 - not ack, 1 - ack                                                                                     |
 | _from  | INTEGER                                    | ID of source from "Sources" table                                                                                         |
 | q      | INTEGER                                    | Quality as number. You can find description [here](https://github.com/ioBroker/ioBroker/blob/master/doc/SCHEMA.md#states) |
 
-*Note:* MS-SQL uses BIT, and others use BOOLEAN. SQLite uses for ts INTEGER and all others BIGINT.
+*Note:* MS-SQL uses BIT, and others use BOOLEAN. SQLite uses for ts INTEGER and all others BIGINT. For val, MS-SQL uses FLOAT, PostgreSQL DOUBLE PRECISION, and MySQL and SQLite use REAL.
 
 The user can define additional to type `number` the functionality of `counters`. For this purpose, the following table is created:
 
@@ -229,7 +229,7 @@ Structure:
 |--------|------------------|---------------------------------------------------------------------|
 | id     | INTEGER          | ID of state from "Data points" table                                |
 | ts     | BIGINT / INTEGER | Time in ms till epoch. Can be converted to time with "new Date(ts)" |
-| val    | REAL             | Value                                                               |
+| val    | REAL / FLOAT / DOUBLE PRECISION | Value                                                               |
  
 This table stores the values when the counter was exchanged and the value does not increase, but failed to zero or lower value. 
 
@@ -346,13 +346,13 @@ Possible options:
 - **start** - (optional) time in ms - *Date.now()*
 - **end** - (optional) time in ms - *Date.now()*, by default is `(now + 5000 seconds)`
 - **step** - (optional) used in aggregate (max, min, average, total, ...) step in ms of intervals
-- **count** - number of values if aggregate is 'onchange' or number of intervals if other aggregate method. Count will be ignored if a step is set, else default is 500 if not set
+- **count** - number of values if aggregate is 'onchange' or number of intervals if other aggregate method. Count will be ignored if a step is set, else default is 500 if not set (for aggregate `none` and `onchange`: *limit*, which defaults to 2000)
 - **from** - if *from* field should be included in answer
 - **ack** - if *ack* field should be included in answer
 - **q** - if *q* field should be included in answer
 - **addId** - if *id* field should be included in answer
 - **limit** - do not return more entries than limit
-- **round** - round result to number of digits after decimal point. Default: "Round real to" of the datapoint, then of the instance. The stored values are not changed.
+- **round** - round result to number of digits after decimal point. Default: "Round values on query to (decimal places)" of the datapoint, then of the instance. The stored values are not changed.
 - **ignoreNull** - if null values should be included (false), replaced by last not null value (true) or replaced with 0 (0)
 - **removeBorderValues** - By default, additional border values are returned to optimize charting. Set this option to true if this is not wanted (e.g. for script data processing)
 - **returnNewestEntries** - The returned data are always sorted by timestamp ascending. When using aggregate "none" and also providing "count" or "limit", this means that normally the oldest entries are returned (unless no start data is provided). Set this option to true to get the newest entries instead.
@@ -737,6 +737,7 @@ cd src-admin && npm start   # development server on http://localhost:4173
 * (@GermanBluefox) Redundant pair of js-controller: supports the mode `warm`. The instance already runs on the second host and takes over within a few seconds
 * (@GermanBluefox) Redundant pair with a database on every host (SQLite, MySQL in Docker, `localhost`, or another address for each host): the instance on the second host writes into its own database all the time, and both databases are kept the same
 * (@GermanBluefox) Redundant pair with a common database: after a takeover the new master adds the values that the former one had only in its memory
+* (@Apollon77) Revised all texts and the translations
 
 ### 4.10.0 (2026-12-26)
 * (@GermanBluefox) Reports to the system health of admin 8.4: values kept in memory because the database does not take them, requests refused by the full queue, and datapoints whose values the database refuses
