@@ -47,7 +47,7 @@
     "sql_quality": "Calidad",
     "sql_range_all": "Todos los valores",
     "sql_range_end": "Hasta",
-    "sql_range_start": "Desde",
+    "sql_range_start": "Hora de inicio",
     "sql_refresh": "Actualizar",
     "sql_reload": "Actualizar",
     "sql_save": "Guardar",

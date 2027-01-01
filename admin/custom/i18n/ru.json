@@ -47,7 +47,7 @@
     "sql_quality": "Качество",
     "sql_range_all": "Все значения",
     "sql_range_end": "До",
-    "sql_range_start": "От",
+    "sql_range_start": "Время начала",
     "sql_refresh": "Обновить",
     "sql_reload": "Обновить",
     "sql_save": "Сохранить",

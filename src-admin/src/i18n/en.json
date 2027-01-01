@@ -47,7 +47,7 @@
     "sql_quality": "Quality",
     "sql_range_all": "All values",
     "sql_range_end": "To",
-    "sql_range_start": "From",
+    "sql_range_start": "Start time",
     "sql_refresh": "Refresh",
     "sql_reload": "Refresh",
     "sql_save": "Save",

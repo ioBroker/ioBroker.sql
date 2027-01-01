@@ -47,7 +47,7 @@
     "sql_quality": "质量",
     "sql_range_all": "所有值",
     "sql_range_end": "至",
-    "sql_range_start": "从",
+    "sql_range_start": "开始时间",
     "sql_refresh": "刷新",
     "sql_reload": "刷新",
     "sql_save": "保存",
