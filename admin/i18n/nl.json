@@ -81,7 +81,7 @@
     "Write window (ms)": "Schrijfvenster (ms)",
     "aliasId": "Alias-ID",
     "blockTime": "Nadat een waarde is vastgelegd, worden alle nieuwe waarden gedurende deze tijd genegeerd. 0 = uit.",
-    "debounce": "Wijzigingen negeren totdat de waarde X milliseconden ongewijzigd blijft",
+    "debounce": "Een waarde wordt pas vastgelegd als deze gedurende deze tijd niet is gewijzigd. 0 = uit.",
     "docker_explanation": "De adapter kan een eigen MySQL-server in een Docker-container draaien. Docker moet op deze host geïnstalleerd zijn en de ioBroker-gebruiker moet het mogen gebruiken. De container wordt automatisch aangemaakt en gestart, en de adapter maakt er verbinding mee.",
     "ignore values above x": "Waarden negeren boven",
     "ignore values below x": "Waarden negeren onder",

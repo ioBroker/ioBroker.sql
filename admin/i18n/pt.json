@@ -81,7 +81,7 @@
     "Write window (ms)": "Janela de gravação (ms)",
     "aliasId": "ID do alias",
     "blockTime": "Depois que um valor é registrado, todos os novos valores são ignorados durante este tempo. 0 = desligado.",
-    "debounce": "Ignorar alterações até que o valor permaneça inalterado por X milissegundos",
+    "debounce": "Um valor só é registrado depois de permanecer inalterado por este tempo. 0 = desligado.",
     "docker_explanation": "O adaptador pode executar seu próprio servidor MySQL em um contêiner Docker. O Docker precisa estar instalado neste host e o usuário do ioBroker precisa ter permissão para usá-lo. O contêiner é criado e iniciado automaticamente, e o adaptador se conecta a ele.",
     "ignore values above x": "Ignorar valores acima de",
     "ignore values below x": "Ignorar valores abaixo de",

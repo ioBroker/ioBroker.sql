@@ -81,7 +81,7 @@
     "Write window (ms)": "写入窗口（ms）",
     "aliasId": "别名 ID",
     "blockTime": "记录一个值后，在此时间内忽略所有新值。0 = 关闭。",
-    "debounce": "忽略变化，直到值在 X 毫秒内保持不变",
+    "debounce": "值在此时间内未变化后才会被记录。0 = 关闭。",
     "docker_explanation": "适配器可以在 Docker 容器中运行自己的 MySQL 服务器。此主机上必须已安装 Docker，并且 ioBroker 用户必须有权使用它。容器会自动创建并启动，适配器会连接到该容器。",
     "ignore values above x": "忽略高于此值的值",
     "ignore values below x": "忽略低于此值的值",
