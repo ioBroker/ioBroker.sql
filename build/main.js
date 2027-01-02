@@ -5479,8 +5479,23 @@ class SqlAdapter extends adapter_core_1.Adapter {
             await this.#storeRemembered(id, last?.get(id) ?? { ts: null, nullTs: null });
         }
         // what this host has remembered should not stay in the memory of a single host any longer
+        await this.#waitForLookups(ids);
         this.storeCached();
         this.log.info(`Continued ${ids.length} datapoints of the former master of the redundant pair`);
+    }
+    /**
+     * Wait until the values of the datapoints are in the buffer. After the start the type, the index and the source of a
+     * value are read from the database first, and storeCached() does not see it until then.
+     *
+     * @param ids the datapoints
+     */
+    async #waitForLookups(ids) {
+        const isWaiting = () => !!this.tasksReadType.length ||
+            Object.values(this.isFromRunning).some(waiting => waiting?.length) ||
+            ids.some(id => this.sqlDPs[id]?.isRunning?.length);
+        for (let i = 0; i < 200 && !this.finished && isWaiting(); i++) {
+            await new Promise(resolve => setTimeout(resolve, 50));
+        }
     }
     /** If the instance has to stop right after a takeover, first store what was remembered */
     async #waitForRemembered() {

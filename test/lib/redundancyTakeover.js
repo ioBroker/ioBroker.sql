@@ -128,11 +128,16 @@ exports.register = (name, getConfig) => {
          * @param options.settings settings of the datapoint
          * @param options.later changes that arrive while the remembered ones are being stored
          * @param options.extra settings of the instance
+         * @param options.isSlow the database needs some time for the lookup of the source of a value
          */
-        async function takeOver(remembered, { settings = {}, later = [], extra = {} } = {}) {
+        async function takeOver(remembered, { settings = {}, later = [], extra = {}, isSlow = false } = {}) {
             const current = [...remembered.states, ...later].at(-1) ?? change(now - 30 * MINUTE, 100);
             const adapter = prepare({ ...config, ...extra }, { [id]: settings }, { [id]: current }, typeof current.val);
             adapters.push(adapter);
+            if (isSlow) {
+                const getFrom = adapter.getFrom.bind(adapter);
+                adapter.getFrom = (from, cb) => setTimeout(() => getFrom(from, cb), 300);
+            }
             adapter.redundancy = {
                 role: 'slave',
                 sharedAddress: '192.0.2.1',
@@ -169,6 +174,16 @@ exports.register = (name, getConfig) => {
             adapter.storeCached(id);
             await waitFor(async () => (await read(adapter, id)).length >= 22, 'all values');
             assert.deepStrictEqual(await read(adapter, id), pairs([...states, ...later]));
+        });
+
+        it('does not keep the values of the former master in the memory', async function () {
+            // less than `maxLength`, so only the end of the takeover writes them
+            const states = list(5);
+            await runMaster(states.slice(0, 1), { settings: { maxLength: 0 } });
+            const remembered = { since: now - 20 * MINUTE, states };
+            const adapter = await takeOver(remembered, { settings: { maxLength: 100 }, isSlow: true });
+            assert.strictEqual(adapter.sqlDPs[id].list.length, 0);
+            assert.deepStrictEqual(await read(adapter, id), pairs(states));
         });
 
         it('stores nothing twice', async function () {
