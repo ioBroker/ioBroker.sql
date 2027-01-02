@@ -46,7 +46,7 @@
     "sql_page": "%s - %s von %s",
     "sql_quality": "Qualität",
     "sql_range_all": "Alle Werte",
-    "sql_range_end": "Bis",
+    "sql_range_end": "Endzeit",
     "sql_range_start": "Startzeit",
     "sql_refresh": "Aktualisieren",
     "sql_reload": "Aktualisieren",

@@ -46,7 +46,7 @@
     "sql_page": "%s - %s van %s",
     "sql_quality": "Kwaliteit",
     "sql_range_all": "Alle waarden",
-    "sql_range_end": "Tot",
+    "sql_range_end": "Eindtijd",
     "sql_range_start": "Starttijd",
     "sql_refresh": "Vernieuwen",
     "sql_reload": "Vernieuwen",
