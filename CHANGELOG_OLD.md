@@ -1,4 +1,8 @@
 # Older changes
+## 4.8.2 (2026-12-04)
+* (@GermanBluefox) js-controller 8 no longer lists the port of the database server as a port used by the instance: the adapter only connects to it. Listed are the ports of the MySQL and phpMyAdmin containers, if they are enabled
+* (@Schimi1983) Settings: every setting has a short explanation below its field; the README starts with a short guide for beginners. Port limit 65535, a `getHistory` for a datapoint that was never logged no longer logs a warning (#587)
+
 ## 4.8.1 (2026-11-28)
 * (@Schimi1983) While the database is not reachable, the values are kept for the next write without trying a new connection for every value, and without an error line per value; writes waiting for a connection no longer stay in memory until the database is back. The regular flush of the buffers and the stop use at most 10 connections at once instead of up to 100 (#587)
 * (@Schimi1983) Fewer lost values in special setups: PostgreSQL restarts (`57P01`, `57P03`, ...) and aborted connections count as connection errors, so the values are kept for the next write; SQLite waits up to 5 s instead of 1 s for a file that another program has locked; the PostgreSQL database name keeps its upper case letters and may contain `-`; an MS SQL server given as IPv6 address works, with a port in brackets: `[2001:db8::1]:1433` (#587)
