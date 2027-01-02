@@ -46,7 +46,7 @@
     "sql_page": "%s - %s，共 %s",
     "sql_quality": "质量",
     "sql_range_all": "所有值",
-    "sql_range_end": "至",
+    "sql_range_end": "结束时间",
     "sql_range_start": "开始时间",
     "sql_refresh": "刷新",
     "sql_reload": "刷新",

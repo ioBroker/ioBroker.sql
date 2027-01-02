@@ -46,7 +46,7 @@
   "sql_page": "%s - %s із %s",
   "sql_quality": "Якість",
   "sql_range_all": "Усі значення",
-  "sql_range_end": "До",
+  "sql_range_end": "Час закінчення",
   "sql_range_start": "Час початку",
   "sql_refresh": "Оновити",
   "sql_reload": "Оновити",

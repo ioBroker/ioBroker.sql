@@ -46,7 +46,7 @@
     "sql_page": "%s - %s из %s",
     "sql_quality": "Качество",
     "sql_range_all": "Все значения",
-    "sql_range_end": "До",
+    "sql_range_end": "Время окончания",
     "sql_range_start": "Время начала",
     "sql_refresh": "Обновить",
     "sql_reload": "Обновить",
