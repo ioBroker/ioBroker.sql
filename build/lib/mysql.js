@@ -7,6 +7,7 @@ exports.getIdCounts = getIdCounts;
 exports.getTableSize = getTableSize;
 exports.insert = insert;
 exports.retention = retention;
+exports.getLastTimestamps = getLastTimestamps;
 exports.getIdSelect = getIdSelect;
 exports.getIdInsert = getIdInsert;
 exports.getIdUpdate = getIdUpdate;
@@ -14,6 +15,8 @@ exports.getFromSelect = getFromSelect;
 exports.getFromInsert = getFromInsert;
 exports.getCounterDiff = getCounterDiff;
 exports.getHistory = getHistory;
+exports.getCounterRows = getCounterRows;
+exports.deleteMarkers = deleteMarkers;
 exports.deleteFromTable = deleteFromTable;
 exports.deleteDatapoint = deleteDatapoint;
 exports.update = update;
@@ -223,6 +226,20 @@ function retention(dbName, index, table, retention) {
     d.setSeconds(-retention);
     return { sql: `DELETE FROM \`${dbName}\`.${table} WHERE id=? AND ts < ?;`, params: [index, d.getTime()] };
 }
+/**
+ * The time of the last value of every datapoint of a type, and the one of the last `null`. The subqueries use the index
+ * of the table, a join would read all values
+ *
+ * @param dbName name of the database
+ * @param table table with the values of this type
+ * @param type type of the datapoints
+ * @param start values before are ignored
+ * @param end values after are ignored
+ */
+function getLastTimestamps(dbName, table, type, start, end) {
+    const last = `SELECT MAX(t.ts) FROM \`${dbName}\`.${table} t WHERE t.id=d.id AND t.ts>=${start} AND t.ts<=${end}`;
+    return `SELECT d.name AS name, (${last}) AS ts, (${last} AND t.val IS NULL) AS null_ts FROM \`${dbName}\`.datapoints d WHERE d.type=${type};`;
+}
 function getIdSelect(dbName, name) {
     if (!name) {
         return { sql: `SELECT id, type, name FROM \`${dbName}\`.datapoints;`, params: [] };
@@ -329,6 +346,31 @@ function getHistory(dbName, table, options) {
     }
     query += ';';
     return { sql: query, params };
+}
+/**
+ * The values of a counter in the order of their time. Their table has no sources and no quality
+ *
+ * @param dbName name of the database
+ * @param index number of the datapoint
+ * @param start time of the first one
+ * @param end time of the last one
+ * @param limit number of values at most
+ */
+function getCounterRows(dbName, index, start, end, limit) {
+    return `SELECT ts, val FROM \`${dbName}\`.ts_counter WHERE id=${index} AND ts>=${start} AND ts<=${end} ORDER BY ts LIMIT ${limit};`;
+}
+/**
+ * Remove the `null` an instance has written at its start and its end
+ *
+ * @param dbName name of the database
+ * @param table the table
+ * @param index number of the datapoint
+ * @param quality quality of these values
+ * @param start time of the first one
+ * @param end time of the last one
+ */
+function deleteMarkers(dbName, table, index, quality, start, end) {
+    return `DELETE FROM \`${dbName}\`.${table} WHERE id=${index} AND ts>=${start} AND ts<=${end} AND val IS NULL AND q=${quality};`;
 }
 function deleteFromTable(dbName, table, index, start, end) {
     let sql = `DELETE FROM \`${dbName}\`.${table} WHERE id=?`;

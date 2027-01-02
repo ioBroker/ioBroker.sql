@@ -186,6 +186,28 @@
     },
     "tier": 1,
     "eraseOnUpload": true,
+    "redundancy": {
+      "supportedModes": [
+        "cold",
+        "warm"
+      ],
+      "mode": "warm",
+      "hostSpecific": [
+        "host",
+        "port",
+        "socketPath",
+        "dbname",
+        "credentialId",
+        "user",
+        "password"
+      ],
+      "files": [
+        "sqlite"
+      ],
+      "ownFiles": [
+        "sqlite"
+      ]
+    },
     "connectionType": "none",
     "dataSource": "push",
     "messages": [

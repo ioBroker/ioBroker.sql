@@ -4,7 +4,8 @@
 const Module = require('node:module');
 
 class FakeAdapter {
-    constructor() {
+    constructor(options) {
+        this.options = options;
         this.namespace = 'sql.0';
         this.config = {};
         this.logs = [];

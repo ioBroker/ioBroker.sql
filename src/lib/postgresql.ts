@@ -138,6 +138,27 @@ export function retention(_dbName: string, index: number, table: TableName, rete
     return query;
 }
 
+/**
+ * The time of the last value of every datapoint of a type, and the one of the last `null`. The subqueries use the index
+ * of the table, a join would read all values
+ *
+ * @param dbName name of the database
+ * @param table table with the values of this type
+ * @param type type of the datapoints
+ * @param start values before are ignored
+ * @param end values after are ignored
+ */
+export function getLastTimestamps(
+    _dbName: string,
+    table: TableName,
+    type: 0 | 1 | 2,
+    start: number,
+    end: number,
+): string {
+    const last = `SELECT MAX(t.ts) FROM ${table} t WHERE t.id=d.id AND t.ts>=${start} AND t.ts<=${end}`;
+    return `SELECT d.name AS name, (${last}) AS ts, (${last} AND t.val IS NULL) AS null_ts FROM datapoints d WHERE d.type=${type};`;
+}
+
 export function getIdSelect(_dbName: string, name?: string): string {
     if (!name) {
         return 'SELECT id, type, name FROM datapoints;';
@@ -421,6 +442,40 @@ export function toAggregationInput(
         }
     }
     return { data, stored };
+}
+
+/**
+ * The values of a counter in the order of their time. Their table has no sources and no quality
+ *
+ * @param _dbName name of the database
+ * @param index number of the datapoint
+ * @param start time of the first one
+ * @param end time of the last one
+ * @param limit number of values at most
+ */
+export function getCounterRows(_dbName: string, index: number, start: number, end: number, limit: number): string {
+    return `SELECT ts, val FROM ts_counter WHERE id=${index} AND ts>=${start} AND ts<=${end} ORDER BY ts LIMIT ${limit};`;
+}
+
+/**
+ * Remove the `null` an instance has written at its start and its end
+ *
+ * @param _dbName name of the database
+ * @param table the table
+ * @param index number of the datapoint
+ * @param quality quality of these values
+ * @param start time of the first one
+ * @param end time of the last one
+ */
+export function deleteMarkers(
+    _dbName: string,
+    table: TableName,
+    index: number,
+    quality: number,
+    start: number,
+    end: number,
+): string {
+    return `DELETE FROM ${table} WHERE id=${index} AND ts>=${start} AND ts<=${end} AND val IS NULL AND q=${quality};`;
 }
 
 export function deleteFromTable(
